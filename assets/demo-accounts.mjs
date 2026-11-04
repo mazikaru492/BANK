@@ -1,4 +1,5 @@
 const REGISTRY_KEY = 'manabi-demo-accounts-v1';
+const LEGACY_DELETED_KEY = 'manabi-demo-legacy-deleted-v1';
 const PIN_ITERATIONS = 100_000;
 const REGISTRY_LIMIT = 2_000_000;
 
@@ -168,5 +169,42 @@ export async function authenticateDemoAccount(accountId, pin, options = {}) {
   let difference = 0;
   for (let index = 0; index < expected.length; index++) difference |= expected[index] ^ hash[index];
   if (difference !== 0) fail('口座または暗証番号が正しくありません。');
+  if (!readRegistry(storageFor(options)).accounts.some(item => item.id === accountId)) fail('この口座は退会済みです。');
   return publicAccount(account);
+}
+
+export function legacyDemoDeleted(options = {}) {
+  return readItem(storageFor(options), LEGACY_DELETED_KEY) !== null;
+}
+
+export async function deleteDemoAccount(accountId, input, options = {}) {
+  if (input.confirmed !== true) fail('データの削除に同意してください。');
+  validatePin(input.pin);
+  const storage = storageFor(options);
+  const removeAccount = async () => {
+    const registry = readRegistry(storage);
+    const legacy = accountId === 'legacy';
+    if (legacy) {
+      if (legacyDemoDeleted(options) || input.pin !== '9314') fail('口座または暗証番号が正しくありません。');
+    } else await authenticateDemoAccount(accountId, input.pin, options);
+    const stateKey = legacy ? 'manabi-demo-v2' : demoStorageKey(accountId);
+    const backgroundKey = `manabi-background:${legacy ? 'demo' : accountId}`;
+    const changedKeys = [stateKey, backgroundKey, legacy ? LEGACY_DELETED_KEY : REGISTRY_KEY];
+    const saved = changedKeys.map(key => [key, readItem(storage, key)]);
+    try {
+      if (legacy) storage.setItem(LEGACY_DELETED_KEY, 'true');
+      else storage.setItem(REGISTRY_KEY, JSON.stringify({ version: 1, accounts: registry.accounts.filter(item => item.id !== accountId) }));
+      storage.removeItem(stateKey);
+      storage.removeItem(backgroundKey);
+    } catch {
+      for (const [key, value] of saved) {
+        try { if (value === null) storage.removeItem(key); else storage.setItem(key, value); }
+        catch { /* Storage may remain unavailable; never clear other accounts. */ }
+      }
+      fail('退会データを削除できませんでした。ブラウザの保存設定を確認して、もう一度お試しください。');
+    }
+  };
+  const locks = options.locks ?? globalThis.navigator?.locks;
+  if (typeof locks?.request === 'function') return locks.request(REGISTRY_KEY, { mode: 'exclusive' }, removeAccount);
+  return removeAccount();
 }

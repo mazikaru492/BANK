@@ -313,6 +313,10 @@
     .notice.is-visible { display: block; }
     .notice.success { color: var(--brand); background: var(--accent-light); }
     .notice.error { color: var(--error-text); background: var(--error-bg); }
+    .delete-account-form { border-top: 1px solid var(--error-text); margin-top: 32px; padding-top: 24px; }
+    .delete-account-form button { background: var(--error-text); }
+    .delete-account-consent { display: flex; align-items: flex-start; gap: 12px; line-height: 1.6; cursor: pointer; }
+    .delete-account-consent input { flex: 0 0 auto; width: 20px; height: 20px; margin-top: 3px; }
 
     .balance-result {
       margin-top: 24px;
@@ -719,6 +723,7 @@
       <div class="auth-controls"><span id="login-status" role="status">未ログイン</span><button type="button" id="login-open">ログイン</button><button type="button" id="register-open">新規登録</button><button type="button" id="logout-button" hidden>ログアウト</button></div>
     </div>
   </header>
+  <p class="notice" id="account-deleted-status" role="status" aria-live="polite" tabindex="-1" hidden></p>
 
   <nav class="global-nav" aria-label="グローバルナビゲーション">
     <div class="global-nav-inner">
@@ -1015,7 +1020,7 @@
         <div class="notice" id="statements-notice" role="status" aria-live="polite"></div>
       </div>
       <div class="panel feature-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
-        <div class="panel-header"><h2>引き出し上限・背景設定</h2><p>1日の引き出し上限と、お好みの背景を設定できます。</p></div>
+        <div class="panel-header"><h2>口座の設定</h2><p>引き出し上限・背景の変更と、退会手続きができます。</p></div>
         <form class="form" id="limit-form" novalidate>
           <h3>1日の引き出し上限</h3><p class="field-help">日本時間の0時に日次合計をリセットします。0円で引き出しを停止、空欄で上限なし。入金・振込・投資は対象外です。</p>
           <p id="settings-limit-summary">読み込み中です。</p>
@@ -1040,6 +1045,14 @@
           <div class="feature-actions"><button class="primary-button" type="submit">背景を保存して適用</button><button type="button" class="secondary-button" id="background-reset">標準に戻す</button></div>
         </form>
         <div class="notice" id="background-notice" role="status" aria-live="polite"></div>
+        <form class="form delete-account-form" id="delete-account-form" novalidate aria-describedby="delete-account-warning">
+          <h3>退会する</h3>
+          <p id="delete-account-warning">この口座の残高・取引履歴・保有株・未約定注文・カード利用記録・設定を削除します。残高や保有株があっても削除され、この操作は取り消せません。背景はこのブラウザから削除します。</p>
+          <div class="field"><label for="delete-account-pin">暗証番号</label><input id="delete-account-pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" aria-describedby="delete-account-notice" placeholder="4桁の暗証番号" required></div>
+          <label class="delete-account-consent"><input id="delete-account-confirmed" type="checkbox" required><span>この口座のすべてのデータが削除されることに同意します。</span></label>
+          <button class="primary-button" id="delete-account-submit" type="submit">データを削除して退会する</button>
+          <div class="notice" id="delete-account-notice" role="alert"></div>
+        </form>
       </div>
     </section>
     <button type="button" class="receipt-launch" id="receipt-launch" hidden>直前のお取引レシートを表示</button>
@@ -1102,7 +1115,7 @@
 
   <script type="module">
     import { companies, companyById, createMarket, advanceMarket, upgradeMarket, quantityForBudget, emptyPortfolio, validPortfolio, validMarket, reservedCash, reservedShares, bookFor, limitsFor, feeFor, placeOrder, settleOrders, cancelOrder, simulationTime } from './assets/stocks.mjs';
-    import { registerDemoAccount, listDemoAccounts, authenticateDemoAccount, demoStorageKey } from './assets/demo-accounts.mjs';
+    import { registerDemoAccount, listDemoAccounts, authenticateDemoAccount, demoStorageKey, deleteDemoAccount, legacyDemoDeleted } from './assets/demo-accounts.mjs';
     (() => {
       let PIN = "9314";
       let balance = 0;
@@ -1132,6 +1145,7 @@
         return data;
       };
       const applyAccount = value => {
+        document.querySelector('#account-deleted-status').hidden = true;
         account = value; balance = value.balance;
         document.querySelector("#account-bank").textContent = value.bankCode;
         document.querySelector("#account-branch").textContent = value.branchCode;
@@ -1289,6 +1303,7 @@
         }
       };
       const commitDemo = (patch, notice) => {
+        if (!demoAccountExists()) { showNotice(notice, 'この口座は退会済みです。', 'error'); return false; }
         resetDemoDay();
         const next = { ...demo, ...patch, price: market?.price || demo.price, prices: market?.prices || demo.prices };
         try { localStorage.setItem(demoKey(), JSON.stringify(next)); }
@@ -1894,10 +1909,11 @@
       const refreshDemoAccountChoices = (preferred = document.querySelector('#login-demo-account').value) => {
         const select = document.querySelector('#login-demo-account');
         const accounts = listDemoAccounts(); select.replaceChildren();
-        const legacyOption = document.createElement('option'); legacyOption.value = 'legacy'; legacyOption.textContent = '既存のデモ口座'; select.append(legacyOption);
+        if (!legacyDemoDeleted()) { const legacyOption = document.createElement('option'); legacyOption.value = 'legacy'; legacyOption.textContent = '既存のデモ口座'; select.append(legacyOption); }
         accounts.forEach(value => { const option = document.createElement('option'); option.value = value.id; option.textContent = `${value.name} / ${value.accountNumber}`; select.append(option); });
-        select.value = accounts.some(value => value.id === preferred) ? preferred : 'legacy';
-        document.querySelector('#login-demo-account-field').hidden = databaseMode || !accounts.length;
+        if ([...select.options].some(option => option.value === preferred)) select.value = preferred;
+        if (!select.options.length) { const option = document.createElement('option'); option.value = ''; option.textContent = '口座がありません。新規登録してください'; select.append(option); }
+        document.querySelector('#login-demo-account-field').hidden = databaseMode || !accounts.length && !legacyDemoDeleted();
       };
       const authButtons = () => [...document.querySelectorAll('#login-form button[type=submit], #register-form button[type=submit], #login-open, #register-open')];
       const clearFailedDemoLogin = () => {
@@ -1959,8 +1975,10 @@
             });
             applyAccount(data.account);
           } else {
+            refreshDemoAccountChoices();
             const selected = document.querySelector('#login-demo-account').value;
             if (selected === 'legacy') {
+              if (legacyDemoDeleted()) throw new Error('この口座は退会済みです。新規登録してください。');
               if (pin !== '9314') throw new Error('暗証番号が違います。4桁の番号を確認してください。');
               activeDemoAccount = null; PIN = '9314';
               applyAccount({id:'legacy-demo',bankCode:'003',branchCode:'024',accountNumber:'1017256',name:'MANABI TARO',nameKana:'マナビ タロウ',balance:0});
@@ -1977,20 +1995,15 @@
           transactionPending=false;authButtons().forEach(button=>button.disabled=!apiReady);
         }
       });
-      document.querySelector("#logout-button").addEventListener("click", async () => {
-        if (transactionPending) return;
-        const logoutButton = document.querySelector("#logout-button");
-        if (logoutButton.disabled) return;
-        logoutButton.disabled = true;
-        transactionPending = true;
-        if (databaseMode) {
-          try { await api("logout", {}); }
-          catch (error) { transactionPending = false; logoutButton.disabled = false; alert(error.message); return; }
-        }
-        logoutButton.disabled = false;
-        transactionPending = false;
+      const clearAccountSession = () => {
         const previousDemoAccountId = activeDemoAccount?.id || 'legacy';
         const previousAccount = account;
+        demo = emptyDemo();
+        imageRequest++; imageLoading = false; withdrawalRequest++;
+        document.querySelector('#account-deleted-status').hidden = true;
+        document.querySelector('#delete-account-pin').value = '';
+        document.querySelector('#delete-account-confirmed').checked = false;
+        document.querySelector('#account-bank').textContent = '—'; document.querySelector('#account-branch').textContent = '—'; document.querySelector('#account-number').textContent = '—';
         account = null;
         activeDemoAccount = null; PIN = '9314'; registrationComplete = false;
         sessionVersion++; marketRequest++; statementRequest++;
@@ -2018,6 +2031,56 @@
         viewScroll.home = viewScroll.transaction = viewScroll.cards = viewScroll.login = viewScroll.register = 0;
         history.replaceState(null, "", "#home");
         navigate("home");
+      };
+      document.querySelector("#logout-button").addEventListener("click", async () => {
+        if (transactionPending) return;
+        const logoutButton = document.querySelector("#logout-button");
+        if (logoutButton.disabled) return;
+        logoutButton.disabled = true;
+        transactionPending = true;
+        if (databaseMode) {
+          try { await api("logout", {}); }
+          catch (error) { transactionPending = false; logoutButton.disabled = false; alert(error.message); return; }
+        }
+        logoutButton.disabled = false;
+        transactionPending = false;
+        clearAccountSession();
+      });
+      const demoAccountExists = () => activeDemoAccount ? listDemoAccounts().some(value => value.id === activeDemoAccount.id) : !legacyDemoDeleted();
+      document.querySelector('#delete-account-form').addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!loggedIn || transactionPending) return;
+        const pin = document.querySelector('#delete-account-pin');
+        const notice = document.querySelector('#delete-account-notice');
+        const confirmed = document.querySelector('#delete-account-confirmed').checked;
+        if (!/^\d{4}$/.test(pin.value)) { showNotice(notice, '暗証番号は4桁で入力してください。', 'error'); pin.focus(); return; }
+        if (!confirmed) { showNotice(notice, 'データの削除に同意してください。', 'error'); document.querySelector('#delete-account-confirmed').focus(); return; }
+        transactionPending = true;
+        const controls = [...document.querySelectorAll('#practice button[type=submit], #logout-button')];
+        controls.forEach(button => button.disabled = true);
+        document.querySelector('#delete-account-submit').textContent = '退会手続き中…';
+        try {
+          let message = '退会が完了しました。この口座のデータを削除しました。';
+          if (databaseMode) {
+            const key = backgroundKey();
+            await api('delete-account', { pin: pin.value, confirmed });
+            try { localStorage.removeItem(key); }
+            catch { message += ' このブラウザの背景は削除できませんでした。ブラウザのサイトデータを確認してください。'; }
+          } else await deleteDemoAccount(activeDemoAccount?.id || 'legacy', { pin: pin.value, confirmed });
+          clearAccountSession();
+          document.querySelector('#login-bank').value = ''; document.querySelector('#login-branch').value = ''; document.querySelector('#login-account').value = '';
+          const output = document.querySelector('#account-deleted-status'); output.textContent = message; output.hidden = false; output.focus();
+        } catch (error) { showNotice(notice, error.message, 'error'); pin.focus(); }
+        finally { pin.value = ''; transactionPending = false; controls.forEach(button => button.disabled = false); document.querySelector('#delete-account-submit').textContent = 'データを削除して退会する'; }
+      });
+      window.addEventListener('storage', event => {
+        if (databaseMode || !['manabi-demo-accounts-v1', 'manabi-demo-legacy-deleted-v1', null].includes(event.key)) return;
+        try {
+          if (loggedIn && !demoAccountExists()) {
+            clearAccountSession();
+            const output = document.querySelector('#account-deleted-status'); output.textContent = 'この口座は別のタブで退会されました。'; output.hidden = false;
+          } else refreshDemoAccountChoices();
+        } catch { /* Keep unreadable storage intact and let the next operation report it. */ }
       });
       // Gate form actions as well as screen navigation in this local demo.
       document.addEventListener("submit", event => {

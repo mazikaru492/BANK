@@ -1,6 +1,6 @@
 import { databaseConfigured } from '../lib/db.mjs';
 import { isIP } from 'node:net';
-import { BankError, register, login, logout, sessionAccount, history, transact, withdrawalSettings, saveWithdrawalLimit, investment, tradeInvestment, stockInvestment, orderStock, cancelStockOrder, cardStatements, addCardEntry } from '../lib/bank.mjs';
+import { BankError, register, login, logout, deleteAccount, sessionAccount, history, transact, withdrawalSettings, saveWithdrawalLimit, investment, tradeInvestment, stockInvestment, orderStock, cancelStockOrder, cardStatements, addCardEntry } from '../lib/bank.mjs';
 
 const cookieName = 'bank_session';
 export function clientAddress(req) {
@@ -72,6 +72,11 @@ export default async function handler(req, res) {
     const account = await sessionAccount(token);
     if (req.method === 'GET' && action === 'session') return send(res, 200, { mode: 'database', account });
     if (!account) throw new BankError(401, 'ログインが必要です。');
+    if (req.method === 'POST' && action === 'delete-account') {
+      const result = await deleteAccount(account, await body(req), address);
+      setCookie(req, res, '', 0);
+      return send(res, 200, result);
+    }
     if (req.method === 'GET' && action === 'history') return send(res, 200, { history: await history(account.id) });
     if (req.method === 'GET' && action === 'settings') return send(res, 200, { settings: await withdrawalSettings(account.id) });
     if (req.method === 'POST' && action === 'settings') return send(res, 200, await saveWithdrawalLimit(account, await body(req), address));

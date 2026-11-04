@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { registerDemoAccount, listDemoAccounts, authenticateDemoAccount, demoStorageKey } from '../assets/demo-accounts.mjs';
+import * as demoAccounts from '../assets/demo-accounts.mjs';
 
 const REGISTRY_KEY = 'manabi-demo-accounts-v1';
 const input = { name: ' 山田 太郎 ', nameKana: 'やまだ たろう', pin: '0123', pinConfirmation: '0123' };
@@ -17,6 +18,54 @@ function memoryStorage() {
 }
 
 const optionsFor = storage => ({ storage, crypto: webcrypto });
+
+test('withdrawal requires consent and the correct PIN, deletes only the selected account', async () => {
+  assert.equal(typeof demoAccounts.deleteDemoAccount, 'function');
+  const storage = memoryStorage(), options = optionsFor(storage);
+  const first = await registerDemoAccount(input, { balance: 0 }, options);
+  const second = await registerDemoAccount(input, { balance: 0 }, options);
+  storage.setItem(demoStorageKey(first.id), JSON.stringify({ balance: 750, portfolio: { holdings: { '9432': 10 } } }));
+  storage.setItem(`manabi-background:${first.id}`, 'first-background');
+  storage.setItem(`manabi-background:${second.id}`, 'second-background');
+  const before = [...storage.values];
+  await assert.rejects(demoAccounts.deleteDemoAccount(first.id, { pin: input.pin }, options));
+  await assert.rejects(demoAccounts.deleteDemoAccount(first.id, { pin: '9999', confirmed: true }, options));
+  assert.deepEqual([...storage.values], before);
+  await demoAccounts.deleteDemoAccount(first.id, { pin: input.pin, confirmed: true }, options);
+  assert.equal(storage.getItem(demoStorageKey(first.id)), null);
+  assert.equal(storage.getItem(`manabi-background:${first.id}`), null);
+  assert.equal(storage.getItem(`manabi-background:${second.id}`), 'second-background');
+  assert.deepEqual(listDemoAccounts(options), [second]);
+  await assert.rejects(authenticateDemoAccount(first.id, input.pin, options));
+  assert.deepEqual(await authenticateDemoAccount(second.id, input.pin, options), second);
+});
+
+test('failed demo deletion restores the account and its saved data', async () => {
+  assert.equal(typeof demoAccounts.deleteDemoAccount, 'function');
+  const storage = memoryStorage(), options = optionsFor(storage);
+  const account = await registerDemoAccount(input, { balance: 0 }, options);
+  storage.setItem(`manabi-background:${account.id}`, 'background');
+  const before = [...storage.values];
+  const remove = storage.removeItem;
+  storage.removeItem = key => { if (key === demoStorageKey(account.id)) throw new Error('blocked'); remove(key); };
+  await assert.rejects(demoAccounts.deleteDemoAccount(account.id, { pin: input.pin, confirmed: true }, options));
+  assert.deepEqual([...storage.values].sort(), before.sort());
+  assert.deepEqual(await authenticateDemoAccount(account.id, input.pin, options), account);
+});
+
+test('deleting the built-in demo prevents it from being logged into again', async () => {
+  assert.equal(typeof demoAccounts.legacyDemoDeleted, 'function');
+  const storage = memoryStorage(), options = optionsFor(storage);
+  storage.setItem('manabi-demo-v2', '{"balance":500}');
+  storage.setItem('manabi-background:demo', 'background');
+  await assert.rejects(demoAccounts.deleteDemoAccount('legacy', { pin: '0000', confirmed: true }, options));
+  assert.equal(demoAccounts.legacyDemoDeleted(options), false);
+  await demoAccounts.deleteDemoAccount('legacy', { pin: '9314', confirmed: true }, options);
+  assert.equal(demoAccounts.legacyDemoDeleted(options), true);
+  assert.equal(storage.getItem('manabi-demo-v2'), null);
+  assert.equal(storage.getItem('manabi-background:demo'), null);
+  await assert.rejects(demoAccounts.deleteDemoAccount('legacy', { pin: '9314', confirmed: true }, options));
+});
 
 test('registration persists a zero-balance account and only salted PIN hashes', async () => {
   const storage = memoryStorage();

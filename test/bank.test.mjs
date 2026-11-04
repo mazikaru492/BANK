@@ -7,7 +7,7 @@ import pg from 'pg';
 import { readFile } from 'node:fs/promises';
 import handler from '../api/bank.mjs';
 import { connectionOptions, closePool, getPool, sessionSchema, featureSchema, usesPostgres, postgresOptions, table } from '../lib/db.mjs';
-import { japanDate } from '../lib/bank.mjs';
+import { japanDate, addCardEntry } from '../lib/bank.mjs';
 import { companies, bookFor, feeFor, limitsFor, quantityForBudget, reservedCash } from '../assets/stocks.mjs';
 
 test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, { skip: !process.env.DB_HOST && !process.env.DATABASE_URL }, async t => {
@@ -16,6 +16,7 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
   const postgres = usesPostgres();
   const originalDatabase = process.env.DB_NAME;
   const originalSchema = process.env.DATABASE_SCHEMA;
+  const originalVercel = process.env.VERCEL;
   const { database: ignoredDatabase, ...options } = connectionOptions();
   const admin = postgres ? new pg.Pool(postgresOptions()) : await mysql.createConnection(options);
   let server;
@@ -47,10 +48,11 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     let cookie = '';
+    let withdrawalClient = false;
     async function request(action, input, extraHeaders = {}) {
       const response = await fetch(base + '/api/bank?action=' + action, {
         method: input === undefined ? 'GET' : 'POST',
-        headers: { Origin: base, Cookie: cookie, 'Content-Type': 'application/json', ...extraHeaders },
+        headers: { Origin: base, Cookie: cookie, 'Content-Type': 'application/json', ...(withdrawalClient ? { 'x-vercel-forwarded-for': '192.0.2.43' } : {}), ...extraHeaders },
         body: input === undefined ? undefined : JSON.stringify(input)
       });
       return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie') };
@@ -369,6 +371,59 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.equal((await request('register', signup)).status, 429);
       assert.equal((await request('login', credentials)).status, 200);
     });
+    const registeredLogin = () => request('login', { bankCode: registered.bankCode, branchCode: registered.branchCode, accountNumber: registered.accountNumber, pin: signup.pin });
+    process.env.VERCEL = '1'; withdrawalClient = true;
+    await t.test('withdrawal rejects anonymous requests, cross-origin requests, missing consent and wrong PINs', async () => {
+      cookie = '';
+      assert.equal((await request('delete-account', { pin: signup.pin, confirmed: true })).status, 401);
+      cookie = (await registeredLogin()).cookie.split(';')[0];
+      assert.equal((await request('delete-account', { pin: signup.pin, confirmed: true }, { Origin: 'https://other.example' })).status, 403);
+      assert.equal((await request('delete-account', { pin: signup.pin })).status, 400);
+      assert.equal((await request('delete-account', { pin: '0000', confirmed: true })).status, 401);
+      assert.equal((await request('session')).data.account.id, registered.id);
+    });
+    await t.test('failed withdrawal rolls back every deletion', async () => {
+      const renamed = postgres ? `${database}.bank_card_entries_unavailable` : 'bank_card_entries_unavailable';
+      const historyBefore = (await request('history')).data.history;
+      await pool.execute(`ALTER TABLE ${table('bank_card_entries')} RENAME TO bank_card_entries_unavailable`);
+      try { assert.equal((await request('delete-account', { pin: signup.pin, confirmed: true })).status, 503); }
+      finally { await pool.execute(`ALTER TABLE ${renamed} RENAME TO bank_card_entries`); }
+      assert.equal((await request('session')).data.account.id, registered.id);
+      assert.deepEqual((await request('history')).data.history, historyBefore);
+    });
+    await t.test('withdrawal removes a funded account, its holdings, entries and all sessions while preserving other accounts', async () => {
+      const [[owner]] = await pool.execute(`SELECT customer_id FROM ${table('kouza_master')} WHERE account_id=?`, [registered.id]);
+      await request('card-entry', { cardType: 'virtual-card', date: japanDate(), merchant: '退会テスト', amount: 100 });
+      const firstCookie = cookie;
+      cookie = (await registeredLogin()).cookie.split(';')[0];
+      const result = await request('delete-account', { pin: signup.pin, confirmed: true, accountId: 'account-b' });
+      assert.equal(result.status, 200);
+      assert.match(result.cookie, /Max-Age=0/);
+      for (const oldCookie of [firstCookie, cookie]) {
+        cookie = oldCookie;
+        assert.equal((await request('session')).data.account, null);
+        assert.equal((await request('deposit', { amount: 1 })).status, 401);
+      }
+      assert.equal((await registeredLogin()).status, 401);
+      for (const name of ['kouza_master', 'bank_registered_accounts', 'bank_web_sessions', 'bank_preferences', 'bank_holdings', 'bank_stock_accounts', 'bank_card_entries']) {
+        const [[row]] = await pool.execute(`SELECT COUNT(*) AS total FROM ${table(name)} WHERE account_id=?`, [registered.id]);
+        assert.equal(Number(row.total), 0, name);
+      }
+      const [[historyRow]] = await pool.execute(`SELECT COUNT(*) AS total FROM ${table('torihiki_table')} WHERE bank_id=?`, [registered.id]);
+      const [[customerRow]] = await pool.execute(`SELECT COUNT(*) AS total FROM ${table('kokyaku_master')} WHERE customer_id=?`, [owner.customer_id]);
+      assert.equal(Number(historyRow.total), 0); assert.equal(Number(customerRow.total), 0);
+      await assert.rejects(addCardEntry(registered.id, { cardType: 'virtual-card', date: japanDate(), merchant: '遅れて届いた明細', amount: 100 }), { status: 401 });
+      const other = await request('login', { ...credentials, accountNumber: '9999999', pin: '4321' });
+      assert.equal(other.status, 200); cookie = other.cookie.split(';')[0];
+      assert.ok((await request('history')).data.history.length > 0);
+    });
+    await t.test('withdrawal of a legacy account retains a customer shared by another account', async () => {
+      await pool.execute(`UPDATE ${table('kouza_master')} SET customer_id='test-a' WHERE account_id='account-b'`);
+      cookie = (await request('login', credentials)).cookie.split(';')[0];
+      assert.equal((await request('delete-account', { pin: credentials.pin, confirmed: true })).status, 200);
+      const other = await request('login', { ...credentials, accountNumber: '9999999', pin: '4321' });
+      assert.equal(other.status, 200);
+    });
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     await closePool();
@@ -380,5 +435,7 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
     else process.env.DB_NAME = originalDatabase;
     if (originalSchema === undefined) delete process.env.DATABASE_SCHEMA;
     else process.env.DATABASE_SCHEMA = originalSchema;
+    if (originalVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = originalVercel;
   }
 });
