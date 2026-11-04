@@ -1,0 +1,23 @@
+{
+  "site": "https://bank-nu-eight.vercel.app",
+  "method": "送金側はブラウザー画面、受取側は別の認証セッションで同時ログイン",
+  "amount": 1,
+  "sender": {
+    "before": 345723,
+    "afterTransfer": 345722,
+    "afterReturn": 345723
+  },
+  "receiver": {
+    "before": 32194,
+    "afterTransfer": 32195,
+    "afterReturn": 32194
+  },
+  "incomingHistoryVerified": true,
+  "returnHistoryVerified": true,
+  "bothSessionsLoggedOut": true,
+  "notes": [
+    "実機2台・別ブラウザー2種類での操作は未実施",
+    "確認用の振込・返金履歴は両口座に残っています",
+    "コード変更・再デプロイなし"
+  ]
+}
