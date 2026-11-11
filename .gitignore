@@ -7,3 +7,5 @@
 !/.env.supabase.example
 /*.sql
 /.local-login.txt
+/.artifacts/
+/*ログイン情報*.txt

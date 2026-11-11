@@ -1,5 +1,6 @@
 import { databaseConfigured } from '../lib/db.mjs';
 import { isIP } from 'node:net';
+import { javaProxy } from '../lib/java-proxy.mjs';
 import { BankError, register, login, logout, deleteAccount, sessionAccount, history, transact, withdrawalSettings, saveWithdrawalLimit, investment, tradeInvestment, stockInvestment, orderStock, cancelStockOrder, cardStatements, addCardEntry } from '../lib/bank.mjs';
 
 const cookieName = 'bank_session';
@@ -38,6 +39,7 @@ function send(res, status, value) {
 }
 
 export default async function handler(req, res) {
+  if (process.env.BANK_API_MODE === 'java') return javaProxy(req, res);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   try {

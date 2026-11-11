@@ -7,3 +7,6 @@ test
 SimpleBankSystem.java
 SimpleBankSystem.class
 メモ.txt
+.artifacts
+*.txt
+docs

@@ -1133,10 +1133,11 @@
 
       const api = async (action, input) => {
         let response;
-          try {
-  // 通信先をバックエンド端末のIPアドレスとポート(8080)に変更
-            response = await fetch("http://172.22.80.175:8080/api/bank?action=" + action, {
+        try {
+          // PC Bの配信サーバー経由でPC Aへ転送し、Cookieを同一Originで扱う。
+          response = await fetch("/api/bank?action=" + encodeURIComponent(action), {
             method: input === undefined ? "GET" : "POST",
+            credentials: "include",
             cache: "no-store",
             headers: input === undefined ? {} : { "Content-Type": "application/json" },
             body: input === undefined ? undefined : JSON.stringify(input)

@@ -1,8 +1,55 @@
 # BANK 銀行シミュレーター
 
-SQLの顧客・口座・取引データを使うWebアプリです。このPCではMySQL、VercelではSupabase PostgreSQLに接続できます。
+仮想銀行のWebフロントエンドです。現在はPC Bの配信サーバーから、PC AのJava APIへリクエストを転送します。以前のNode.js・DB実装もリポジトリ内に残っています。
 
-## このPCで起動
+## VercelからPC Aへ接続
+
+公開先は https://bank-nu-eight.vercel.app です。Vercelの`BANK_API_MODE=java`で、サーバー側の`/api/bank`をHTTPS中継へ転送します。Cookieはブラウザと同じOriginで扱い、Secureを付与します。ブラウザへ中継用トークンは渡しません。
+
+```text
+ブラウザ → Vercel /api/bank → ngrok HTTPS
+         → PC Bの認証付き中継 → PC AのJava → PC AのJSON
+```
+
+PC AではJava APIを起動し、PC Bでは`start-vercel-gateway.cmd`を実行してください。中継は127.0.0.1:18090だけで待ち受け、256bitのトークンを検証してからJavaへ転送します。通常の`npm start`と併用できます。ngrokは既存の認証済みアカウントと固定dev domainを使います。ルーターやファイアウォールの外部公開設定は変更しません。
+
+PC Bの`.env.gateway.local`には中継トークンと接続設定があります。Git・Vercelの配布物には含めません。削除・共有しないでください。同じトークンをVercelの暗号化環境変数`BANK_GATEWAY_TOKEN`へ設定し、`BANK_BACKEND_URL`にはHTTPSトンネルURLを設定します。Vercelの環境変数は本番用に設定し、変更時は再デプロイします。接続失敗時に以前のDBへ切り替える動作はありません。
+
+**利用中はPC A・PC Bの両方を起動したままにしてください。** PC Bを終了した後は、再度中継を起動します。ngrok無料プランの利用上限を超えると接続できません。URLが変更された場合もVercelの接続先更新が必要です。中継をPC Aへ移すには、PC Aでのトンネル設定が別途必要です。
+
+現在のJava側の試行制限は、同じ中継を使う全利用者で新規登録5回/15分、誤PIN100回/15分を共有します。口座単位の誤PIN10回/15分も適用します。今回の連携は既存Supabase口座の移行を行いません。
+
+## Javaバックエンドと別端末で起動
+
+PC A: [bank_backend](https://github.com/murata-ktc/bank_backend) の `BankServer.java` を起動します。今回修正したJava側の起動手順は、そのリポジトリのREADMEを参照してください。
+
+PC B: Node.js 22以上で次を実行します。フロントエンドの配信とAPIの転送にNode.jsを使います。業務処理はPC AのJavaで実行します。
+
+```powershell
+$env:BANK_BACKEND_URL = "http://172.22.80.175:8080"
+npm start
+```
+
+PC Bのブラウザで http://localhost:8000 を開きます。`BANK_BACKEND_URL`を省略した場合も上記IPへ接続します。MySQLの設定やDBインポートは、この構成の起動には不要です。
+
+```text
+ブラウザ → PC B http://localhost:8000/api/bank
+         → PC A http://172.22.80.175:8080/api/bank
+```
+
+ブラウザのfetchは相対URLと `credentials: "include"` を使います。PC BのサーバーはCookie・Origin・JSON本文をJavaへ転送し、JavaのSet-Cookieをブラウザへ返します。接続失敗は502を返します。PC Bの `/api/bank` は旧Node.js APIではなくJavaに接続します。
+
+Java側の `BANK_ALLOWED_ORIGINS` は、ブラウザで開くURLのOrigin（初期値 `http://localhost:8000`）と一致させます。PC Bのポートを変えた場合はJava側の設定も変えて再起動してください。HTMLを `file://` で開いたり、別の静的サーバーで配信した場合、この転送は利用できません。
+
+Javaでセッションを実装する場合、Cookieは `Domain` を付けず、`Path=/; HttpOnly; SameSite=Strict` を指定します。HTTPS配信では `Secure` も指定します。別IPへ直接fetchする構成は、CORSを設定してもHTTP上のクロスサイトCookie制限を解消できないため、この配信サーバー経由の構成を使います。参考: [MDN CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)、[Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)。
+
+Java API側に新規登録、PIN認証、8時間のセッション、退会、入出金・振込・履歴、出金上限、カード利用記録、株式の売買・注文取消、ファイルへの永続保存を実装しました。PC Aへは追加ファイルを含むバックエンドリポジトリ全体を反映し、必ず再コンパイルしてください。初回は「新規登録」で練習用口座を作成します。残高は0円で開始し、固定口座への自動ログインは行いません。MySQL/Supabaseの旧データは自動移行しません。
+
+通信設定のテスト: `node --test test/java-proxy.test.mjs`。フロントエンドの静的ファイルを公開する場合も `/api/bank` をJavaへ転送するサーバー設定が必要です。`dist` の配置だけではAPIへ接続しません。
+
+以下は旧Node.js・DB構成の参考情報です。現在の `npm start` はJavaへの転送用であり、以下のDB APIは呼び出しません。
+
+## 旧Node.js構成のDBセットアップ（参考）
 
 Node.js 22以上とMySQL 8を使います。`npm ci`を実行し、`.env.example`を`.env`にコピーしてMySQLの接続情報を入力してください。
 
