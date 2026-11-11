@@ -1133,10 +1133,12 @@
 
       const api = async (action, input) => {
         let response;
-        try {
-          response = await fetch("/api/bank?action=" + action, {
-            method: input === undefined ? "GET" : "POST", credentials: "same-origin",
-            cache: "no-store", headers: input === undefined ? {} : { "Content-Type": "application/json" },
+          try {
+  // 通信先をバックエンド端末のIPアドレスとポート(8080)に変更
+            response = await fetch("http://172.22.80.175:8080/api/bank?action=" + action, {
+            method: input === undefined ? "GET" : "POST",
+            cache: "no-store",
+            headers: input === undefined ? {} : { "Content-Type": "application/json" },
             body: input === undefined ? undefined : JSON.stringify(input)
           });
         } catch { throw new Error("接続できません。操作を送信した場合は、残高・取引履歴で結果を確認してください。"); }
