@@ -10,3 +10,9 @@ SimpleBankSystem.class
 .artifacts
 *.txt
 docs
+*.db
+*.sqlite
+*.class
+*.java
+11
+20261028川西
