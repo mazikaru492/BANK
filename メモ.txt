@@ -1,3 +1,13 @@
-
-
 mysql -u root -p
+
+フロント（PC B）
+フォルダー：C:\Users\yukij\Desktop\BANK-main
+起動コマンド（PowerShell）：
+cd "C:\Users\yukij\Desktop\BANK-main"
+npm start
+ブラウザー：http://localhost:8000
+
+バック（PC A）
+フォルダー：bank_backend（PC Aで保存した場所。絶対パスは未確認）
+このフォルダー内の BankServer.java を起動する。
+正確な起動コマンドは bank_backend のREADMEを参照。

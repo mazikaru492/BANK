@@ -1,0 +1,32 @@
+BANK 起動セット
+
+必要なソフト：Node.js 22以上、JDK 17以上（java と javac が使えること）。
+ローカル起動にnpm installやMySQLは不要です。
+
+同じPCで使う場合：
+1. backendフォルダーの start.cmd をダブルクリック。
+2. frontendフォルダーの start.cmd をダブルクリック。
+3. ブラウザーで http://localhost:8000 を開く。
+利用中は両方のウィンドウを開いたままにする。停止は各ウィンドウでCtrl+C。
+
+PowerShellで起動する場合（このフォルダーを開いて別々のターミナルで実行）：
+バック：cd .\backend
+        .\start.cmd
+フロント：cd .\frontend
+          npm start
+
+別PCで使う場合：
+PC Aでbackend、PC Bでfrontendを起動。
+frontend内の.envのBANK_BACKEND_URLを http://PC AのIPアドレス:8080 に変更。
+PC Bのブラウザーで http://localhost:8000 を開く。
+PC BからPC Aの8080番ポートへ接続できるネットワーク設定が必要。
+
+内容：
+frontend：現在の画面、画像、JavaScript、配信サーバー、起動ファイル。
+backend：保存済みbackend-json-readable-sourceのJavaソースと起動スクリプト。
+バックの詳しい仕様はbackend/README.mdを参照。
+
+口座データは初回起動時にbackend/dataへ作成されます。
+既存の口座データ・秘密情報・公開用中継設定は含めていません。
+既存データを使う場合は旧APIを停止しバックアップした上で、BANK_DATA_DIRに既存の保存先を指定してください。
+このセットはローカル・LAN用です。Vercel公開用の中継は含みません。

@@ -2,6 +2,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Graphics;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
@@ -250,7 +251,22 @@ public class SimpleBankSystem extends JFrame {
             return null;
         }
     }
+@Override
+public void printComponents(Graphics g) {
+    // TODO Auto-generated method stub
+    super.printComponents(g);
+}
 
+@Override
+public void printAll(Graphics g) {
+    // TODO Auto-generated method stub
+    super.printAll(g);
+}
+@Override
+public void print(Graphics g) {
+    // TODO Auto-generated method stub
+    super.print(g);
+}
     private String formatAmount(BigDecimal amount) {
         return amount.setScale(2, RoundingMode.HALF_UP).toPlainString();
     }
