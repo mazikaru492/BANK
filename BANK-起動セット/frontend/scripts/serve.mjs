@@ -3,7 +3,7 @@ import { request as httpsRequest } from 'node:https';
 import { readFile } from 'node:fs/promises';
 
 const port = Number(process.env.PORT || 8000);
-const backend = new URL(process.env.BANK_BACKEND_URL || 'http://172.22.80.175:8080');
+const backend = new URL(process.env.BANK_BACKEND_URL || 'http://127.0.0.1:8080');
 if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password
     || backend.pathname !== '/' || backend.search || backend.hash) {
   throw new Error('BANK_BACKEND_URL must be an HTTP(S) origin without credentials or a path');

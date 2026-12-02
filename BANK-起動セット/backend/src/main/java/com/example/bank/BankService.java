@@ -1,5 +1,7 @@
 package com.example.bank;
 
+import java.io.IOException;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -30,13 +32,19 @@ final class BankService {
     private static final String DUMMY_HASH = hashPin("0000");
     private final BankStore store;
     private final Clock clock;
+    private final BankServer.ExternalTransfer externalTransfer;
     private final Map<String,Attempt> failures = new LinkedHashMap<>();
     private final Map<String,Attempt> registrations = new LinkedHashMap<>();
     record Result(Map<String,Object> data, String token, boolean clearCookie, int status) {}
     private record Attempt(int count,long expires) {}
 
     BankService(BankStore store,Clock clock) {
+        this(store,clock,null);
+    }
+
+    BankService(BankStore store,Clock clock,BankServer.ExternalTransfer externalTransfer) {
         this.store=store; this.clock=clock;
+        this.externalTransfer=externalTransfer;
         store.read(root -> { validateState(root); return null; });
     }
 
@@ -173,7 +181,8 @@ final class BankService {
             return new Result(map("ok",true),null,true,200);
         }
         Map<String,Object> account=authenticated(accounts,sessions,token);
-        if("session".equals(action)) return ok(map("mode","database","account",account==null?null:publicAccount(account)));
+        if("session".equals(action)) return ok(map("mode","database","account",account==null?null:publicAccount(account),
+            "externalBanks",externalTransfer==null?Map.of():externalTransfer.banks()));
         if(account==null) throw error(401,"ログインが必要です。");
         releaseExpiredOrders(root,account);
         switch(action) {
@@ -241,10 +250,13 @@ final class BankService {
         if("transfer".equals(action)) {
             String bank=digits(input.get("bankCode"),4,"銀行コード"),branch=digits(input.get("branchCode"),3,"支店コード"),no=digits(input.get("accountNumber"),7,"口座番号"),name=text(input.get("recipientName"),255,"振込先名義");
             for(Object value:accounts.values()) { Map<String,Object> a=object(value); if(bank.equals(a.get("bankCode"))&&branch.equals(a.get("branchCode"))&&no.equals(a.get("accountNumber"))) target=a; }
-            if(target==null) throw error(404,"振込先口座が見つかりません。");
-            if(target.get("id").equals(account.get("id"))) throw error(400,"同じ口座への振込はできません。");
-            if(!normalizeName((String)target.get("name")).equals(normalizeName(name))&&!normalizeName((String)target.get("nameKana")).equals(normalizeName(name))) throw error(400,"振込先の口座名義が一致しません。");
-            destination=map("bankCode",bank,"branchCode",branch,"accountNumber",no,"recipientName",target.get("name"));
+            if(target!=null) {
+                if(target.get("id").equals(account.get("id"))) throw error(400,"同じ口座への振込はできません。");
+                if(!normalizeName((String)target.get("name")).equals(normalizeName(name))&&!normalizeName((String)target.get("nameKana")).equals(normalizeName(name))) throw error(400,"振込先の口座名義が一致しません。");
+            } else if(bank.equals(account.get("bankCode"))||externalTransfer==null||!externalTransfer.banks().containsKey(bank)) {
+                throw error(404,"振込先口座または対応する練習用銀行が見つかりません。");
+            }
+            destination=map("bankCode",bank,"branchCode",branch,"accountNumber",no,"recipientName",target==null?name:target.get("name"));
         }
         boolean deposit="deposit".equals(action);
         if(!deposit&&amount>before-StockEngine.reservedCash(object(account.get("portfolio")))) throw error(409,"残高が不足しているか、注文で資金が拘束されています。");
@@ -255,9 +267,23 @@ final class BankService {
             if(limits.get("remaining")!=null&&amount>number(limits.get("remaining"))) throw error(409,"1日の引き出し上限を超えます。");
         }
         long after=add(before,deposit?amount:-amount);
+        boolean external=destination!=null&&target==null;
+        if(external) {
+            if(amount>9_999_999_999L) throw error(400,"他行振込は9,999,999,999円までです。");
+            try {
+                externalTransfer.send((String)account.get("bankCode"),(String)account.get("branchCode"),
+                    (String)account.get("accountNumber"),(String)account.get("nameKana"),
+                    (String)destination.get("bankCode"),(String)destination.get("branchCode"),
+                    (String)destination.get("accountNumber"),(String)destination.get("recipientName"),amount);
+            } catch(IllegalArgumentException e) {
+                throw error(400,e.getMessage());
+            } catch(IOException e) {
+                throw error(502,"振込先の練習用銀行から受信確認を取得できませんでした。");
+            }
+        }
         if(target!=null) { target.put("balance",add(number(target.get("balance")),amount)); record(target,"振込入金",amount,"振込元: "+account.get("bankCode")+"/"+account.get("branchCode")+"/"+account.get("accountNumber")); }
         account.put("balance",after);
-        String kind=deposit?"入金":"withdraw".equals(action)?"出金":"振込";
+        String kind=deposit?"入金":"withdraw".equals(action)?"出金":external?"他行振込（練習）":"振込";
         Map<String,Object> entry=record(account,kind,amount,destination==null?"":"振込先: "+destination.get("bankCode")+"/"+destination.get("branchCode")+"/"+destination.get("accountNumber"));
         return ok(map("account",publicAccount(account),"receipt",map("id",entry.get("id"),"kind",kind,"amount",amount,"before",before,"date",clock.instant().toString(),"destination",destination)));
     }

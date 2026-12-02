@@ -2,6 +2,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 public class ZenginClient {
 
@@ -10,24 +11,20 @@ public class ZenginClient {
     private static final int SERVER_PORT = 5020;               // 全銀協のTCP/IP手順では、TCPポート5020を使用する
     private static final Charset CHARSET = Charset.forName("Shift_JIS");
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
+        String host = args.length > 0 ? args[0] : SERVER_HOST;
+        int port = args.length > 1 ? Integer.parseInt(args[1]) : SERVER_PORT;
         byte[] requestData = createPaymentData();
-
-        try {
-            byte[] response = send(requestData);
-
-            System.out.println("応答バイト数: " + response.length);
-            System.out.println("応答内容: " + new String(response, CHARSET));
-
-        } catch (IOException e)  {
-            e.printStackTrace(); }
+        byte[] response = send(requestData, host, port);
+        System.out.println("応答バイト数: " + response.length);
+        System.out.println("応答内容: " + new String(response, CHARSET));
     }
 
     
       // サーバへ送信
-    private static byte[] send(byte[] requestData) throws IOException {
+    private static byte[] send(byte[] requestData, String host, int port) throws IOException {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(SERVER_HOST,SERVER_PORT),10_000);
+            socket.connect(new InetSocketAddress(host, port), 10_000);
 
             socket.setSoTimeout(60_000);
 
@@ -67,9 +64,9 @@ public class ZenginClient {
         if (data.length > 9999) {
             throw new IOException("送信しようとするデータ長(10Kバイト未満)が大き過ぎます");  }
 
-        String length = String.format("%04d", data.length);
+        String length = String.format(Locale.ROOT, "%04d", data.length);
 
-        out.write(length.getBytes(CHARSET));
+        out.write(length.getBytes(StandardCharsets.US_ASCII));
         out.write(data);
         out.flush();
     }

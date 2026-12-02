@@ -1,5 +1,6 @@
 package com.example.bank;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -56,6 +57,20 @@ public class BankServiceTest {
             var bad=map();bad.putAll(transfer);bad.put("recipientName","別人");
             fails(400,()->call(service,"POST","transfer",bad,aToken));
             check(balance(service,aToken)==6000 && balance(service,bToken)==3000,"failed transfer rolled back");
+            BankService unavailableBank = new BankService(store,clock,new BankServer.ExternalTransfer() {
+                public Map<String,String> banks() { return Map.of("0001","試験銀行"); }
+                public void send(String sourceBank,String sourceBranch,String sourceAccount,String sourceName,
+                                 String bank,String branch,String account,String recipient,long amount) throws IOException {
+                    throw new IOException("No receipt from receiving bank");
+                }
+            });
+            String stateBeforeExternal = Files.readString(directory.resolve("state.json"));
+            var external = map("bankCode","0001","branchCode","001","accountNumber","1234567",
+                "recipientName","ヤマダ タロウ","amount",100L,"pin","1234");
+            fails(502,()->call(unavailableBank,"POST","transfer",external,aToken));
+            check(balance(unavailableBank,aToken)==6000,"no debit without an external acknowledgement");
+            check(stateBeforeExternal.equals(Files.readString(directory.resolve("state.json"))),
+                "no saved ledger changes without an external acknowledgement");
             fails(400,()->call(service,"POST","card-entry",map("cardType","virtual-card","date","2026-02-30","merchant","書店","amount",100L),aToken));
             call(service,"POST","card-entry",map("cardType","virtual-card","date","2026-11-11","merchant","書店","amount",100L),aToken);
             check(Json.array(call(service,"GET","statements",map(),aToken).data().get("entries")).size()==1,"entry stored");

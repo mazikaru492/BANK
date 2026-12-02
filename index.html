@@ -924,33 +924,34 @@
 
       <div class="panel" id="panel-transfer" role="tabpanel" aria-labelledby="tab-transfer" hidden>
         <div class="panel-header">
-          <h2>振込</h2>
-          <p>振込先と金額を入力してください。振込完了後、残高から差し引かれます。</p>
+          <h2 id="transfer-title">振込</h2>
+          <p>すべての項目を入力してください。振込完了後、残高から差し引かれます。</p>
         </div>
-        <form class="form" id="transfer-form">
+        <form class="form" id="transfer-form" method="post" aria-labelledby="transfer-title">
           <div class="field">
             <label for="transfer-bank">振込先銀行コード</label>
-            <input id="transfer-bank" type="text" inputmode="numeric" maxlength="4" placeholder="例：0158">
+            <input id="transfer-bank" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="例：0000" aria-describedby="transfer-bank-help" required>
+            <p class="field-help" id="transfer-bank-help">半角数字4桁で入力してください。</p>
           </div>
           <div class="field">
-            <label for="transfer-branch">振込先支店コード</label>
-            <input id="transfer-branch" type="text" inputmode="numeric" maxlength="3" placeholder="例：123">
+            <label for="transfer-branch">振込先支店コード（半角数字3桁）</label>
+            <input id="transfer-branch" type="text" inputmode="numeric" maxlength="3" pattern="[0-9]{3}" placeholder="例：001" required>
           </div>
           <div class="field">
-            <label for="transfer-account">振込先口座番号</label>
-            <input id="transfer-account" type="text" inputmode="numeric" maxlength="7" placeholder="例：1234567">
+            <label for="transfer-account">振込先口座番号（半角数字7桁）</label>
+            <input id="transfer-account" type="text" inputmode="numeric" maxlength="7" pattern="[0-9]{7}" placeholder="例：1234567" required>
           </div>
           <div class="field">
             <label for="transfer-name">振込先名義</label>
-            <input id="transfer-name" type="text" maxlength="40" placeholder="例：ヤマダ タロウ">
+            <input id="transfer-name" type="text" maxlength="40" pattern=".*\S.*" placeholder="例：ヤマダ タロウ" required>
           </div>
           <div class="field">
-            <label for="transfer-amount">振込金額</label>
-            <input id="transfer-amount" type="number" min="1" step="1" inputmode="numeric" placeholder="例：30000">
+            <label for="transfer-amount">振込金額（1円以上の整数）</label>
+            <input id="transfer-amount" type="number" min="1" max="9007199254740991" step="1" inputmode="numeric" placeholder="例：30000" required>
           </div>
           <div class="field">
-            <label for="transfer-pin">暗証番号</label>
-            <input id="transfer-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="4桁の暗証番号">
+            <label for="transfer-pin">暗証番号（半角数字4桁）</label>
+            <input id="transfer-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="4" pattern="[0-9]{4}" required>
           </div>
           <button class="primary-button" type="submit">振込を実行する</button>
         </form>
@@ -2226,8 +2227,13 @@
         event.target.reset();
       });
 
-      // エディターに追加されていた振込機能を検証し、残高に反映する。
-      document.querySelector("#transfer-form").addEventListener("submit", async (event) => {
+      const transferForm = document.querySelector("#transfer-form");
+      transferForm.addEventListener("invalid", () => {
+        const notice = document.querySelector("#transfer-notice");
+        notice.textContent = "";
+        notice.className = "notice";
+      }, true);
+      transferForm.addEventListener("submit", async (event) => {
         event.preventDefault();
         const bankCode = document.querySelector("#transfer-bank").value.trim();
         const branchCode = document.querySelector("#transfer-branch").value.trim();
@@ -2238,11 +2244,6 @@
         if (databaseMode) return performTransaction("transfer", { bankCode, branchCode, accountNumber, recipientName, amount, pin }, event.target);
         const notice = document.querySelector("#transfer-notice");
 
-        if (!/^\d{3}$/.test(bankCode) || !/^\d{3}$/.test(branchCode) || !/^\d{7}$/.test(accountNumber)
-          || !recipientName || !isValidAmount(amount)) {
-          showNotice(notice, "振込先と1円以上の正しい振込金額を入力してください。", "error");
-          return;
-        }
         if (pin !== PIN) {
           showNotice(notice, "暗証番号が違います。", "error");
           return;
@@ -2271,8 +2272,17 @@
           document.querySelector("#login-account-fields").hidden = !databaseMode;
           if (!databaseMode) refreshDemoAccountChoices();
           document.querySelector('#register-intro').textContent = databaseMode ? '練習用の口座を作成します。口座番号は自動発行され、残高0円から始まります。' : '練習用の口座をこのブラウザに保存します。口座番号は自動発行され、残高0円から始まります。';
-          document.querySelector("#transfer-bank").maxLength = databaseMode ? 4 : 3;
-          document.querySelector("#transfer-bank").placeholder = databaseMode ? "例：0158" : "例：001";
+          const bankInput = document.querySelector("#transfer-bank");
+          const bankDigits = databaseMode ? 4 : 3;
+          bankInput.maxLength = bankDigits;
+          bankInput.pattern = `[0-9]{${bankDigits}}`;
+          bankInput.placeholder = databaseMode ? "例：0000" : "例：001";
+          const bankHelp = document.querySelector("#transfer-bank-help");
+          bankHelp.textContent = `半角数字${bankDigits}桁で入力してください。`;
+          const externalBanks = Object.entries(data.externalBanks || {});
+          if (externalBanks.length) {
+            bankHelp.append(" 練習用の他行振込先 " + externalBanks.map(([code, name]) => `${code}（${name}）`).join("、"));
+          }
           intro.textContent = databaseMode ? "口座情報と4桁の暗証番号を入力してください。" : "デモ口座を選び、その口座の4桁の暗証番号を入力してください。";
           apiReady = true;
           if (data.account) {

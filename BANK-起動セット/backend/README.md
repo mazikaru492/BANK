@@ -19,11 +19,12 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
 またはスクリプトを使わずに起動できます。
 
 ```powershell
-javac --release 17 -encoding UTF-8 -d .build src/main/java/com/example/bank/*.java
-java -cp .build com.example.bank.BankServer
+$sources = Get-ChildItem -LiteralPath 'src/main/java/com/example/bank','zengin' -Filter '*.java' -File
+javac --release 17 -encoding UTF-8 -d .build $sources.FullName
+java -cp .build BankStartup
 ```
 
-`run.ps1`は直下のJava実装をコンパイルします。以前のSpring用`controller`/`service`サブフォルダは使用しません。MavenやSpring Bootの導入は不要です。
+`run.ps1` はJava APIと `zengin` 内の全銀練習用通信をコンパイルして起動します。全銀中継と2つの練習用受信先はAPIと同じプロセスで起動し、PC内の通信だけを受け付けます。以前のSpring用の `controller` / `service` サブフォルダは使用しません。MavenやSpring Bootの導入は不要です。
 
 ## PC Bで起動
 

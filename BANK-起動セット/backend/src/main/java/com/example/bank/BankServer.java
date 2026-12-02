@@ -25,6 +25,16 @@ import java.util.stream.Collectors;
 /** Standalone standard-Java API. No default account or default PIN is created. */
 public final class BankServer {
     public static void main(String[] args) throws IOException {
+        start(null);
+    }
+
+    public interface ExternalTransfer {
+        Map<String,String> banks();
+        void send(String sourceBank, String sourceBranch, String sourceAccount, String sourceName,
+                  String bank, String branch, String account, String recipient, long amount) throws IOException;
+    }
+
+    public static void start(ExternalTransfer externalTransfer) throws IOException {
         Map<String,String> env=System.getenv();
         Set<String> origins=Arrays.stream(env.getOrDefault("BANK_ALLOWED_ORIGINS","http://localhost:8000").split(","))
             .map(String::trim).filter(value->!value.isEmpty()).collect(Collectors.toUnmodifiableSet());
@@ -34,7 +44,7 @@ public final class BankServer {
         ThreadPoolExecutor executor=new ThreadPoolExecutor(4,8,60,TimeUnit.SECONDS,new ArrayBlockingQueue<>(64),new ThreadPoolExecutor.CallerRunsPolicy());
         try {
             AuditLog audit=new AuditLog(Path.of(env.getOrDefault("BANK_DATA_DIR","data")).resolve("logs"),Clock.systemUTC());
-            BankService service=new BankService(store,Clock.systemUTC());
+            BankService service=new BankService(store,Clock.systemUTC(),externalTransfer);
             BankHandler handler=new BankHandler(service,origins,secure,audit);
             int port=Integer.parseInt(env.getOrDefault("BANK_PORT","8080"));
             server=HttpServer.create(new InetSocketAddress("0.0.0.0",port),64);

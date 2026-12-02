@@ -47,6 +47,46 @@ Java API側に新規登録、PIN認証、8時間のセッション、退会、�
 
 通信設定のテスト: `node --test test/java-proxy.test.mjs`。フロントエンドの静的ファイルを公開する場合も `/api/bank` をJavaへ転送するサーバー設定が必要です。`dist` の配置だけではAPIへ接続しません。
 
+## 全銀TCPサンプルで銀行を指定して送信
+
+銀行サイトから他行振込を試す場合は、[BANK-起動セットの起動手順](BANK-起動セット/起動手順.txt) に従って起動します。サイトの「振込」から `0001` と `0005` に練習用電文を送れます。全銀中継と練習用受信先もバックエンドと一緒に起動します。
+
+`ZenginSystemServer.java` は振込明細の4桁の金融機関コードを読み、`新しいフォルダー/bankinfo.txt` に登録されたホストとポートへ電文を転送します。JDK 11以上を使い、リポジトリのルートでコンパイルします。
+
+```powershell
+New-Item -ItemType Directory -Force .artifacts/zengin-routing | Out-Null
+javac -encoding UTF-8 -d .artifacts/zengin-routing ZenginSystemServer.java '新しいフォルダー/Message.java' '新しいフォルダー/ReadBankInfo.java' '新しいフォルダー/ZenginReplyServer.java' '新しいフォルダー/ZenginSending.java'
+```
+
+PowerShellを分けて起動します。中継はリポジトリのルートで実行します。
+
+```powershell
+java -cp .artifacts/zengin-routing ZenginSystemServer
+```
+
+受信サーバー用のPowerShellでは、それぞれ `新しいフォルダー` に移動してから、試験用の受信先を起動します。
+
+```powershell
+Set-Location '新しいフォルダー'
+java -cp ../.artifacts/zengin-routing ZenginReplyServer 0001
+# もう一つのPowerShellでも同じフォルダーに移動して起動
+java -cp ../.artifacts/zengin-routing ZenginReplyServer 0005
+```
+
+送信用のPowerShellでも `新しいフォルダー` に移動します。引数は送金元、振込先の順です。例では `0009` から `0001` と `0005` へ別々に送ります。
+
+```powershell
+Set-Location '新しいフォルダー'
+java -cp ../.artifacts/zengin-routing ZenginSending 0009 0001
+java -cp ../.artifacts/zengin-routing ZenginSending 0009 0005
+```
+
+応答のバイト数が表示されれば往復成功です。同じPCで受信先を追加する場合は、`bankinfo.txt` で中継の `5020` と重複しない個別のポートを指定し、変更後にサーバーを再起動します。複数の銀行宛ての明細は銀行ごとに別の電文で送信します。
+
+以前の `11/ZenginClient.java` と `11/ZenginServer.java` で固定転送を試す場合は、それらをコンパイルし、中継を `ZenginSystemServer 5020 localhost 5021`、受信側を `ZenginServer 5021` で起動します。
+
+この手順はサンプル電文の送受信用です。Web画面の操作には上記のJava HTTP APIを使います。
+
 以下は旧Node.js・DB構成の参考情報です。現在の `npm start` はJavaへの転送用であり、以下のDB APIは呼び出しません。
 
 ## 旧Node.js構成のDBセットアップ（参考）

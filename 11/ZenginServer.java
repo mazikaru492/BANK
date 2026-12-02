@@ -2,6 +2,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.*;
 
 import java.time.LocalTime;
@@ -14,13 +15,13 @@ public class ZenginServer {
     private static final Charset CHARSET = Charset.forName("Shift_JIS");
    
     public static void main(String[] args) throws IOException {
-
+        int port = args.length > 0 ? Integer.parseInt(args[0]) : PORT;
         LocalTime now = LocalTime.now();
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("HH:mm:ss");
         ExecutorService pool = Executors.newCachedThreadPool();
 
-        try (ServerSocket serverSocket = new ServerSocket(PORT)) {
-            System.out.println(now.format(formatter) +": 全銀サーバー待受開始 ポート番号= " + PORT);
+        try (ServerSocket serverSocket = new ServerSocket(port)) {
+            System.out.println(now.format(formatter) + ": 全銀サーバー待受開始 ポート番号= " + serverSocket.getLocalPort());
 
             while (true) {
                 Socket socket = serverSocket.accept();
@@ -94,8 +95,8 @@ public class ZenginServer {
         if (data.length > 9999) {     // 歳代のデータ長は10K
             throw new IOException("データが大きすぎます");  }
 
-        String length = String.format("%04d", data.length);
-        out.write(length.getBytes(CHARSET));
+        String length = String.format(Locale.ROOT, "%04d", data.length);
+        out.write(length.getBytes(StandardCharsets.US_ASCII));
         out.write(data);
         out.flush();
     }

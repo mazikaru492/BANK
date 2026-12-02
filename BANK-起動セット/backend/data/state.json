@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "accounts": {
+    "f16f1d9dd6cdfc97870d2c6f7ce359de": {
+      "id": "f16f1d9dd6cdfc97870d2c6f7ce359de",
+      "bankCode": "0000",
+      "branchCode": "001",
+      "accountNumber": "2461009",
+      "name": "あ",
+      "nameKana": "ア",
+      "balance": 0,
+      "pinHash": "pbkdf2$600000$d84134bab328a4e51486128a8f626260$b24484f25831ad97e38e06c5b14b900560bf34081503b44df85e2d608ec437ac",
+      "withdrawalLimit": null,
+      "history": [],
+      "entries": [],
+      "portfolio": {
+        "version": 1,
+        "holdings": {},
+        "orders": [],
+        "realized": 0
+      },
+      "legacy": {
+        "quantity": 0,
+        "cost": 0
+      }
+    },
+    "ef686533189460a472bfd47b151e6c50": {
+      "id": "ef686533189460a472bfd47b151e6c50",
+      "bankCode": "0000",
+      "branchCode": "001",
+      "accountNumber": "4915677",
+      "name": "サービス",
+      "nameKana": "サービス",
+      "balance": 0,
+      "pinHash": "pbkdf2$600000$24b765490358fa3509fba93113ce414c$17d032941431f32cb1bcf06e447431c502b7a1744e8e32796c053bdb853c1c22",
+      "withdrawalLimit": null,
+      "history": [],
+      "entries": [],
+      "portfolio": {
+        "version": 1,
+        "holdings": {},
+        "orders": [],
+        "realized": 0
+      },
+      "legacy": {
+        "quantity": 0,
+        "cost": 0
+      }
+    },
+    "9a79ec4b6cb69d7e73077daa8596926a": {
+      "id": "9a79ec4b6cb69d7e73077daa8596926a",
+      "bankCode": "0000",
+      "branchCode": "001",
+      "accountNumber": "4063287",
+      "name": "a",
+      "nameKana": "ア",
+      "balance": 0,
+      "pinHash": "pbkdf2$600000$b08a55181e14bf026ce09c2468c67797$06f24d929e2027fa15898672366e7497a6b5ff3e13d87d351c4c68e174745304",
+      "withdrawalLimit": null,
+      "history": [],
+      "entries": [],
+      "portfolio": {
+        "version": 1,
+        "holdings": {},
+        "orders": [],
+        "realized": 0
+      },
+      "legacy": {
+        "quantity": 0,
+        "cost": 0
+      }
+    }
+  },
+  "sessions": {
+    "4af0cb3966fbe563343c3e5e4bd3c1ceef65225e3dcc27cb4e3d7761537acb50": {
+      "accountId": "ef686533189460a472bfd47b151e6c50",
+      "expiresAt": 1795615136761
+    },
+    "318009f8c2413593f71999da92329990875322db9921fb499eada8be720df9fe": {
+      "accountId": "9a79ec4b6cb69d7e73077daa8596926a",
+      "expiresAt": 1795618568959
+    }
+  },
+  "market": null,
+  "legacyMarket": {
+    "price": 1000,
+    "prices": [
+      1000
+    ],
+    "updatedAt": 0
+  }
+}
