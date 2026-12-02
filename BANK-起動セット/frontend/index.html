@@ -275,7 +275,6 @@
       padding: 0 14px;
       border: 1px solid #bec9ce;
       border-radius: 5px;
-      outline: none;
       color: var(--text);
       background: #fff;
       font: inherit;
@@ -300,17 +299,30 @@
     }
     .primary-button:hover { background: #006f3c; box-shadow: 0 5px 12px rgba(0, 77, 37, 0.2); }
     .primary-button:active { transform: translateY(1px); }
-    .primary-button:focus-visible, .tab:focus-visible { outline: 3px solid rgba(0, 138, 75, 0.3); outline-offset: 2px; }
+    .field input:focus-visible, .primary-button:focus-visible, .tab:focus-visible {
+      outline: 3px solid var(--brand-dark);
+      outline-offset: 2px;
+    }
+    .tab:focus-visible { outline-offset: -4px; }
+    .tab[aria-selected="true"]:focus-visible { outline-color: #fff; }
 
     .notice {
-      display: none;
       margin-top: 24px;
       padding: 13px 16px;
       border-radius: 5px;
       font-size: 0.9rem;
       font-weight: 700;
     }
-    .notice.is-visible { display: block; }
+    /* Keep empty live regions in the accessibility tree without taking up space. */
+    .notice:empty, .card-error:empty {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
     .notice.success { color: var(--brand); background: var(--accent-light); }
     .notice.error { color: var(--error-text); background: var(--error-bg); }
     .delete-account-form { border-top: 1px solid var(--error-text); margin-top: 32px; padding-top: 24px; }
@@ -747,15 +759,15 @@
       <p class="home-kicker">MANABI / ACCOUNT ACCESS</p>
       <h1 id="login-title" tabindex="-1">ログイン</h1>
       <p class="login-intro" id="login-intro">接続を確認しています。</p>
-      <form id="login-form" novalidate>
+      <form id="login-form" method="post" aria-labelledby="login-title">
         <div class="field" id="login-demo-account-field" hidden><label for="login-demo-account">ログインするデモ口座</label><select id="login-demo-account"><option value="legacy">既存のデモ口座</option></select></div>
         <div id="login-account-fields" hidden>
-          <div class="field"><label for="login-bank">銀行コード</label><input id="login-bank" type="text" inputmode="numeric" maxlength="4" value="0158" placeholder="4桁の銀行コード" autocomplete="off"></div>
-          <div class="field"><label for="login-branch">支店コード</label><input id="login-branch" type="text" inputmode="numeric" maxlength="3" placeholder="3桁の支店コード" autocomplete="off"></div>
-          <div class="field"><label for="login-account">口座番号</label><input id="login-account" type="text" inputmode="numeric" maxlength="7" placeholder="7桁の口座番号" autocomplete="username"></div>
+          <div class="field"><label for="login-bank">銀行コード</label><input id="login-bank" name="bankCode" type="text" inputmode="numeric" maxlength="4" value="0158" placeholder="4桁の銀行コード" autocomplete="off"></div>
+          <div class="field"><label for="login-branch">支店コード</label><input id="login-branch" name="branchCode" type="text" inputmode="numeric" maxlength="3" placeholder="3桁の支店コード" autocomplete="off"></div>
+          <div class="field"><label for="login-account">口座番号</label><input id="login-account" name="accountNumber" type="text" inputmode="numeric" maxlength="7" placeholder="7桁の口座番号" autocomplete="username"></div>
         </div>
-        <div class="field"><label for="login-pin">暗証番号</label><input id="login-pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" aria-describedby="login-error" required placeholder="4桁の暗証番号"></div>
-        <p id="login-error" class="card-error" role="alert" hidden></p>
+        <div class="field"><label for="login-pin">暗証番号（4桁）</label><input id="login-pin" name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="current-password" aria-describedby="login-error" required placeholder="4桁の暗証番号"></div>
+        <p id="login-error" class="card-error" role="alert"></p>
         <button class="primary-button" type="submit">ログインする</button>
       </form>
       <p class="field-help">はじめての方は、<a href="#register" data-register-link>新規登録して口座を作成</a>できます。</p>
@@ -766,15 +778,15 @@
       <p class="home-kicker">MANABI / CREATE ACCOUNT</p>
       <h1 id="register-title" tabindex="-1">新規登録</h1>
       <p class="login-intro" id="register-intro">練習用の口座を作成します。口座番号は自動発行され、残高0円から始まります。</p>
-      <form id="register-form" novalidate>
-        <div class="field"><label for="register-name">お名前</label><input id="register-name" type="text" maxlength="100" autocomplete="name" placeholder="例：まなび 太郎" required></div>
-        <div class="field"><label for="register-kana">フリガナ</label><input id="register-kana" type="text" maxlength="100" placeholder="例：マナビ タロウ" required><p class="field-help">ひらがな・カタカナで入力できます。</p></div>
-        <div class="field"><label for="register-pin">暗証番号（4桁）</label><input id="register-pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="4桁の数字" required></div>
-        <div class="field"><label for="register-pin-confirmation">暗証番号の確認</label><input id="register-pin-confirmation" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" placeholder="同じ暗証番号をもう一度" required></div>
-        <p id="register-error" class="card-error" role="alert" hidden></p>
+      <form id="register-form" method="post" aria-labelledby="register-title" novalidate>
+        <div class="field"><label for="register-name">お名前</label><input id="register-name" name="name" type="text" maxlength="100" autocomplete="name" placeholder="例：まなび 太郎" required></div>
+        <div class="field"><label for="register-kana">フリガナ</label><input id="register-kana" name="nameKana" type="text" maxlength="100" placeholder="例：マナビ タロウ" aria-describedby="register-kana-help" required><p class="field-help" id="register-kana-help">ひらがな・カタカナで入力できます。</p></div>
+        <div class="field"><label for="register-pin">暗証番号（4桁）</label><input id="register-pin" name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="new-password" placeholder="4桁の数字" required></div>
+        <div class="field"><label for="register-pin-confirmation">暗証番号の確認</label><input id="register-pin-confirmation" name="pinConfirmation" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="new-password" placeholder="同じ暗証番号をもう一度" required></div>
+        <p id="register-error" class="card-error" role="alert"></p>
         <button class="primary-button" type="submit" id="register-submit">登録して口座を作成</button>
       </form>
-      <div id="register-success" class="registration-success" role="status" hidden><h2>口座を作成しました</h2><p>ログイン済みです。再ログインには口座情報と、登録した暗証番号を使います。</p><dl id="register-account-details" class="registration-details"></dl><p class="field-help">口座情報を控えておくと、次回のログインがスムーズです。</p><a class="primary-button" href="#balance" data-tab-target="balance">残高・お取引へ進む →</a></div>
+      <div id="register-success" class="registration-success" hidden><h2 id="register-success-title" tabindex="-1">口座を作成しました</h2><p>ログイン済みです。再ログインには口座情報と、登録した暗証番号を使います。</p><dl id="register-account-details" class="registration-details"></dl><p class="field-help">口座情報を控えておくと、次回のログインがスムーズです。</p><a class="primary-button" href="#balance" data-tab-target="balance">残高・お取引へ進む →</a></div>
       <p class="field-help"><a href="#login" id="register-login-link">登録済みの方はこちらからログイン</a></p>
       <a class="view-back login-back" href="#home" data-home-link>← ホームへ戻る</a>
     </section>
@@ -1086,7 +1098,7 @@
               <label><input type="radio" name="card-tone" value="ivory"><span class="tone-dot tone-ivory"></span>アイボリー</label>
             </fieldset>
             <div class="field"><label for="card-holder">カード名義（表示用）</label><input id="card-holder" type="text" value="MANABI TARO" maxlength="26" autocomplete="off" spellcheck="false" aria-describedby="card-holder-help card-error"><p class="field-help" id="card-holder-help">半角英字・スペース・ハイフン、26文字まで。架空の名前で作成できます。</p></div>
-            <p id="card-error" class="card-error" role="alert" hidden></p>
+            <p id="card-error" class="card-error" role="alert"></p>
             <button class="primary-button" type="submit">入力内容を確認する →</button>
           </form>
           <section id="card-confirm" hidden aria-labelledby="card-confirm-title"><h2 id="card-confirm-title" tabindex="-1">作成内容の確認</h2><p class="card-intro">カードの種類・カラー・名義をご確認ください。</p><dl id="card-confirm-details" class="receipt-details"></dl><div class="card-action-row"><button type="button" class="primary-button" id="card-finish">サンプルカードを作成</button><button type="button" class="receipt-launch" id="card-edit">修正する</button></div></section>
@@ -1226,7 +1238,7 @@
       // 操作結果を対象パネルに表示し、前回の表示種別を置き換える。
       const showNotice = (element, message, type) => {
         element.textContent = message;
-        element.className = `notice is-visible ${type}`;
+        element.className = `notice ${type}`;
       };
 
       // 1円以上の安全な整数だけを取引金額として受け付ける。
@@ -1301,7 +1313,7 @@
           return true;
         } catch {
           const error = document.querySelector("#login-error");
-          error.textContent = "デモデータを読み込めません。このブラウザの保存設定を確認してください。"; error.hidden = false;
+          error.textContent = "デモデータを読み込めません。このブラウザの保存設定を確認してください。";
           return false;
         }
       };
@@ -1784,7 +1796,8 @@
         cardForm.hidden = state.stage !== "edit";
         document.querySelector("#card-confirm").hidden = state.stage !== "confirm";
         document.querySelector("#card-done").hidden = state.stage !== "done";
-        document.querySelector("#card-error").hidden = true;
+        document.querySelector("#card-error").textContent = "";
+        cardHolder.removeAttribute("aria-invalid");
         document.querySelectorAll(".card-kind-nav a").forEach(link => {
           if (link.dataset.cardRoute === route) link.setAttribute("aria-current", "page");
           else link.removeAttribute("aria-current");
@@ -1804,7 +1817,7 @@
       cardHolder.addEventListener("input", () => {
         cardStates[currentCardRoute].name = cardHolder.value;
         document.querySelector("#new-card-name").textContent = cardHolder.value.toUpperCase() || "YOUR NAME";
-        document.querySelector("#card-error").hidden = true;
+        document.querySelector("#card-error").textContent = "";
         cardHolder.removeAttribute("aria-invalid");
       });
       cardForm.querySelectorAll('[name="card-tone"]').forEach(input => input.addEventListener("change", () => {
@@ -1819,7 +1832,7 @@
         if (!/^[A-Z][A-Z -]{0,25}$/.test(name)) {
           const error = document.querySelector("#card-error");
           error.textContent = "名義を半角英字から始まる26文字以内で入力してください。";
-          error.hidden = false; cardHolder.setAttribute("aria-invalid", "true"); cardHolder.focus(); return;
+          cardHolder.setAttribute("aria-invalid", "true"); cardHolder.focus(); return;
         }
         cardHolder.removeAttribute("aria-invalid");
         state.name = name; state.stage = "confirm"; renderCard(currentCardRoute, true);
@@ -1919,6 +1932,12 @@
         document.querySelector('#login-demo-account-field').hidden = databaseMode || !accounts.length && !legacyDemoDeleted();
       };
       const authButtons = () => [...document.querySelectorAll('#login-form button[type=submit], #register-form button[type=submit], #login-open, #register-open')];
+      const registerForm = document.querySelector('#register-form');
+      const registerError = document.querySelector('#register-error');
+      const clearRegisterError = () => {
+        registerError.textContent = '';
+        registerForm.querySelector('[aria-invalid="true"]')?.removeAttribute('aria-invalid');
+      };
       const clearFailedDemoLogin = () => {
         activeDemoAccount = null; PIN = '9314'; account = null; balance = 0; loggedIn = false; registrationComplete = false;
         demo = emptyDemo(); stockMarket = null; market = null; portfolio = emptyPortfolio(); holding = { quantity: 0, cost: 0 }; cardEntries = [];
@@ -1932,11 +1951,27 @@
         document.querySelector('#register-login-link').parentElement.hidden = true;
       };
       document.querySelector('#register-open').addEventListener('click', () => { if (transactionPending) return; navigate('register',true); document.querySelector('#register-name').focus({preventScroll:true}); });
-      document.querySelector('#register-form').addEventListener('submit', async event => {
+      registerForm.addEventListener('submit', async event => {
         event.preventDefault(); if (!apiReady || transactionPending || loggedIn) return;
-        const input = { name: document.querySelector('#register-name').value.trim(), nameKana: document.querySelector('#register-kana').value.trim(), pin: document.querySelector('#register-pin').value, pinConfirmation: document.querySelector('#register-pin-confirmation').value };
-        const output = document.querySelector('#register-error'); output.hidden = true;
-        if (!input.name || !input.nameKana || !/^\d{4}$/.test(input.pin) || input.pin !== input.pinConfirmation) { output.textContent = 'お名前・フリガナと4桁の暗証番号を入力し、確認用の暗証番号を一致させてください。'; output.hidden = false; return; }
+        const name = registerForm.elements.namedItem('name');
+        const nameKana = registerForm.elements.namedItem('nameKana');
+        const pin = registerForm.elements.namedItem('pin');
+        const pinConfirmation = registerForm.elements.namedItem('pinConfirmation');
+        const input = { name: name.value.trim(), nameKana: nameKana.value.trim(), pin: pin.value, pinConfirmation: pinConfirmation.value };
+        clearRegisterError();
+        const invalid = [
+          [name, !input.name, 'お名前を入力してください。'],
+          [nameKana, !input.nameKana, 'フリガナを入力してください。'],
+          [pin, !pin.validity.valid, '暗証番号は半角数字4桁で入力してください。'],
+          [pinConfirmation, input.pin !== input.pinConfirmation, '確認用の暗証番号に同じ4桁の番号を入力してください。']
+        ].find(([, failed]) => failed);
+        if (invalid) {
+          const [field, , message] = invalid;
+          field.setAttribute('aria-invalid', 'true');
+          field.focus();
+          registerError.textContent = message;
+          return;
+        }
         transactionPending = true; authButtons().forEach(button=>button.disabled=true);
         document.querySelector('#register-submit').textContent = '口座を作成しています…';
         try {
@@ -1947,26 +1982,29 @@
           if (!databaseMode && !loadDemo()) { clearFailedDemoLogin(); throw new Error('口座は登録されましたが、保存データを読み込めません。ログイン画面から再度お試しください。'); }
           loggedIn = true; registrationComplete = true; transactionPending = false;
           document.querySelector('#login-bank').value = value.bankCode; document.querySelector('#login-branch').value = value.branchCode; document.querySelector('#login-account').value = value.accountNumber;
-          document.querySelector('#register-form').reset(); showRegisteredAccount(value); navigate('register',true);
+          registerForm.reset(); showRegisteredAccount(value); navigate('register',true);
+          document.querySelector('#register-success-title').focus();
           if (databaseMode) await refreshHistory();
-        } catch(error) { output.textContent = error.message; output.hidden = false; }
-        finally { transactionPending = false; authButtons().forEach(button=>button.disabled=!apiReady); document.querySelector('#register-submit').textContent='登録して口座を作成'; document.querySelector('#register-pin').value=''; document.querySelector('#register-pin-confirmation').value=''; }
+        } catch(error) { registerError.textContent = error.message; }
+        finally { transactionPending = false; authButtons().forEach(button=>button.disabled=!apiReady); document.querySelector('#register-submit').textContent='登録して口座を作成'; pin.value=''; pinConfirmation.value=''; }
       });
-      document.querySelectorAll('#register-form input').forEach(input=>input.addEventListener('input',()=>document.querySelector('#register-error').hidden=true));
+      registerForm.addEventListener('input', clearRegisterError);
       document.querySelector("#login-open").addEventListener("click", () => {
         if (transactionPending) return;
         afterLoginRoute = "balance";
         navigate("login", true);
-        document.querySelector("#login-pin").focus({ preventScroll: true });
+        const loginField = databaseMode ? "#login-bank" : document.querySelector("#login-demo-account-field").hidden ? "#login-pin" : "#login-demo-account";
+        document.querySelector(loginField).focus();
       });
       document.querySelector("#login-pin").addEventListener("input", event => {
         event.target.removeAttribute("aria-invalid");
-        document.querySelector("#login-error").hidden = true;
+        document.querySelector("#login-error").textContent = "";
       });
       document.querySelector("#login-form").addEventListener("submit", async event => {
         event.preventDefault();
         if (!apiReady || transactionPending) return;
         const input = document.querySelector("#login-pin");
+        document.querySelector("#login-error").textContent = "";
         transactionPending = true; authButtons().forEach(button=>button.disabled=true);
         try {
           const pin = input.value;
@@ -1990,10 +2028,10 @@
           beginAccountFeatures();
           if (!databaseMode && !loadDemo()) { clearFailedDemoLogin(); return; }
           loggedIn = true; registrationComplete = false; transactionPending = false; input.value = '';
-          document.querySelector('#login-error').hidden = true; input.removeAttribute('aria-invalid');
+          input.removeAttribute('aria-invalid');
           navigate(afterLoginRoute,true); if (databaseMode) await refreshHistory();
         } catch(error) {
-          const output=document.querySelector('#login-error');output.textContent=error.message;output.hidden=false;input.setAttribute('aria-invalid','true');input.value='';input.focus();
+          const output=document.querySelector('#login-error');output.textContent=error.message;input.setAttribute('aria-invalid','true');input.value='';input.focus();
         } finally {
           transactionPending=false;authButtons().forEach(button=>button.disabled=!apiReady);
         }
@@ -2024,8 +2062,8 @@
         document.querySelectorAll("#practice form, #login-form, #register-form").forEach(form => form.reset());
         if (databaseMode && previousAccount) { document.querySelector('#login-bank').value=previousAccount.bankCode;document.querySelector('#login-branch').value=previousAccount.branchCode;document.querySelector('#login-account').value=previousAccount.accountNumber; }
         document.querySelector('#register-form').hidden = false; document.querySelector('#register-success').hidden = true; document.querySelector('#register-login-link').parentElement.hidden = false;
-        document.querySelector('#register-account-details').replaceChildren(); document.querySelector('#register-error').hidden = true;
-        if (!databaseMode) { try { refreshDemoAccountChoices(previousDemoAccountId); } catch(error) { const output=document.querySelector('#login-error');output.textContent=error.message;output.hidden=false; } }
+        document.querySelector('#register-account-details').replaceChildren(); clearRegisterError();
+        if (!databaseMode) { try { refreshDemoAccountChoices(previousDemoAccountId); } catch(error) { document.querySelector('#login-error').textContent=error.message; } }
         document.querySelectorAll("#practice .notice").forEach(item => { item.textContent = ""; item.className = "notice"; });
         Object.keys(cardStates).forEach(key => cardStates[key] = { name: "MANABI TARO", tone: "forest", stage: "edit", created: "" });
         renderCard("virtual-card");
@@ -2245,7 +2283,7 @@
           }
         } catch (error) {
           intro.textContent = "接続を確認できませんでした。サーバー起動後に再読み込みしてください。";
-          const output = document.querySelector("#login-error"); output.textContent = error.message; output.hidden = false;
+          document.querySelector("#login-error").textContent = error.message;
         } finally { authButtons().forEach(control=>control.disabled=!apiReady); }
       };
       initialize();
