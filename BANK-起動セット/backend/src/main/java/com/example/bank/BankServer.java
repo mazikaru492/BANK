@@ -30,8 +30,16 @@ public final class BankServer {
 
     public interface ExternalTransfer {
         Map<String,String> banks();
-        void send(String sourceBank, String sourceBranch, String sourceAccount, String sourceName,
+        void send(String transferId, String sourceBank, String sourceBranch, String sourceAccount, String sourceName,
                   String bank, String branch, String account, String recipient, long amount) throws IOException;
+    }
+
+    public static final class TransferRejected extends IOException {
+        final int status;
+        public TransferRejected(int status, String message) {
+            super(message);
+            this.status = status;
+        }
     }
 
     public static void start(ExternalTransfer externalTransfer) throws IOException {

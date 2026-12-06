@@ -1,6 +1,6 @@
 # BANK Java API
 
-仮想銀行の学習用バックエンドです。JDK 17以上と標準Javaだけで動作します。フロントエンドは別リポジトリのPC Bで配信し、APIはPC Aで起動します。
+仮想銀行の学習用バックエンドです。JDK 17以上で動作し、他行振込を設定する場合は SQLite JDBC を使用します。フロントエンドはPC Bで配信し、APIはPC Aで起動します。
 
 ## PC Aで起動
 
@@ -16,7 +16,7 @@ $env:BANK_DATA_DIR = Join-Path $PWD "data"
 powershell -ExecutionPolicy Bypass -File .\run.ps1
 ```
 
-またはスクリプトを使わずに起動できます。
+他行振込用の SQLite を設定していない場合は、スクリプトを使わずに起動できます。
 
 ```powershell
 $sources = Get-ChildItem -LiteralPath 'src/main/java/com/example/bank','zengin' -Filter '*.java' -File
@@ -24,7 +24,17 @@ javac --release 17 -encoding UTF-8 -d .build $sources.FullName
 java -cp .build BankStartup
 ```
 
-`run.ps1` はJava APIと `zengin` 内の全銀練習用通信をコンパイルして起動します。全銀中継と2つの練習用受信先はAPIと同じプロセスで起動し、PC内の通信だけを受け付けます。以前のSpring用の `controller` / `service` サブフォルダは使用しません。MavenやSpring Bootの導入は不要です。
+`run.ps1` はJava APIと `zengin` 内の全銀練習用通信をコンパイルして起動します。MavenやSpring Bootの導入は不要です。
+
+## 他行振込（全銀電文 21）
+
+1. PC Aの `BANK_DATA_DIR/zengin`（既定は `backend/data/zengin`）に、授業用の `bankinfo.txt` を置きます。リポジトリから起動する場合は `新しいフォルダー/bankinfo.txt` も参照できます。
+2. 添付の `bankdb.db` を銀行ごとにコピーし、4桁の銀行コードをファイル名にします。例えば `0001.db` と `0005.db` を用意すると、それぞれ独立した残高を持ちます。既存の銀行別DBは上書きせず、バックアップは送金元の `state.json` と銀行別DBをまとめて取ります。
+3. `start.cmd` または `run.ps1` で起動します。初回は Maven Central から SQLite JDBC を取得します。銀行一覧とDBの両方に登録されたローカル銀行が、画面の振込先案内に表示されます。
+
+中継と受信先はループバックの空きポートで動きます。銀行コードと名称は `bankinfo.txt` を使います。振込先の支店・口座番号は `Account_info` で照合し、`Account_balance` と受信記録を一緒に更新します。添付DBには口座名義の列がないため、他行の名義照合には対応していません。
+
+「振込結果を確定できません」と表示された場合は、同じ内容で再実行します。受信済みの振込は受信記録から応答を返し、再入金を防ぎます。ブラウザーの通信自体が途切れた場合は、先に取引明細で完了済みか確認してください。
 
 ## PC Bで起動
 
@@ -46,6 +56,7 @@ npm start
 | BANK_PORT | `8080`。`0.0.0.0`で待受 |
 | BANK_ALLOWED_ORIGINS | `http://localhost:8000`。PC Bのブラウザで開くOriginをカンマ区切りで指定。末尾`/`、`*`、`null`は禁止 |
 | BANK_DATA_DIR | `data`。作業ディレクトリからの相対パス、または絶対パス |
+| BANK_ZENGIN_BANK_INFO | 省略可。練習用の `bankinfo.txt` を別の場所から読む場合に指定 |
 | BANK_COOKIE_SECURE | `false`。HTTPS構成では`true`にし、CookieにSecureを付与 |
 
 フロントエンドのポートやURLを変えた場合は、許可Originも変えてJavaを再起動してください。ブラウザを`file://`で開く方式には対応しません。CORSは認証の代わりにはなりません。

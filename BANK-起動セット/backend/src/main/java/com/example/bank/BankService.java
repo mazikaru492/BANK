@@ -1,6 +1,7 @@
 package com.example.bank;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -13,6 +14,7 @@ import java.time.ZoneId;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,12 +32,21 @@ final class BankService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final ZoneId JAPAN = ZoneId.of("Asia/Tokyo");
     private static final String DUMMY_HASH = hashPin("0000");
+    private static final long EXTERNAL_TRANSFER_MAX = 9_999_999_999L;
+    private static final String PENDING_TRANSFER_MESSAGE = "結果未確定の振込があります。同じ振込内容で再実行してください。";
+    private static final String UNKNOWN_TRANSFER_MESSAGE = "振込結果を確定できません。同じ振込内容で再実行すると、二重入金せずに結果を確認できます。";
     private final BankStore store;
     private final Clock clock;
     private final BankServer.ExternalTransfer externalTransfer;
     private final Map<String,Attempt> failures = new LinkedHashMap<>();
     private final Map<String,Attempt> registrations = new LinkedHashMap<>();
-    record Result(Map<String,Object> data, String token, boolean clearCookie, int status) {}
+    record Result(Map<String,Object> data, String token, boolean clearCookie, int status, PendingTransfer pending) {
+        Result(Map<String,Object> data, String token, boolean clearCookie, int status) {
+            this(data, token, clearCookie, status, null);
+        }
+    }
+    private record PendingTransfer(String accountId, String id, String sourceBank, String sourceBranch,
+                                   String sourceAccount, String sourceName, Map<String,Object> destination, long amount) {}
     private record Attempt(int count,long expires) {}
 
     BankService(BankStore store,Clock clock) {
@@ -137,6 +148,12 @@ final class BankService {
         if(!("GET".equals(method)&&reads.contains(action)||"POST".equals(method)&&writes.contains(action))) throw error(405,"この操作には対応していないメソッドです。");
         Function<Map<String,Object>,Result> work=root->executeIn(root,method,action,input,token,client);
         if("GET".equals(method)&&!Set.of("stocks","investment").contains(action)) return store.read(work);
+        if ("transfer".equals(action)) {
+            synchronized (store) {
+                Result result = store.transact(work);
+                return result.pending() == null ? result : sendExternal(result.pending());
+            }
+        }
         return store.transact(work);
     }
 
@@ -184,6 +201,11 @@ final class BankService {
         if("session".equals(action)) return ok(map("mode","database","account",account==null?null:publicAccount(account),
             "externalBanks",externalTransfer==null?Map.of():externalTransfer.banks()));
         if(account==null) throw error(401,"ログインが必要です。");
+        if (account.get("pendingTransfer") != null && !Set.of("transfer", "withdraw").contains(action)
+                && !Set.of("history", "statements", "balance").contains(action)
+                && !("settings".equals(action) && "GET".equals(method))) {
+            throw error(409, PENDING_TRANSFER_MESSAGE);
+        }
         releaseExpiredOrders(root,account);
         switch(action) {
             case "delete-account":
@@ -246,11 +268,46 @@ final class BankService {
         if(!"deposit".equals(action)) verify(account,input.get("pin"),client);
         if("balance".equals(action)) return ok(map("account",publicAccount(account),"receipt",map("kind","残高照会","amount",before,"before",before,"date",clock.instant().toString())));
         long amount=integer(input.get("amount"),1,"金額");
+        String requestId = null, fingerprint = null;
+        Map<String,Object> requests = null;
+        boolean transfer = "transfer".equals(action), withdrawal = "withdraw".equals(action);
+        if (withdrawal || (transfer && input.containsKey("requestId"))) {
+            if (!(input.get("requestId") instanceof String id)
+                    || !id.matches("[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")) {
+                throw error(400, "取引番号が不正です。画面を再読み込みしてください。");
+            }
+            requestId = id;
+            fingerprint = digest(Json.stringify(transfer
+                ? List.of(action, amount, digits(input.get("bankCode"),4,"銀行コード"),
+                    digits(input.get("branchCode"),3,"支店コード"), digits(input.get("accountNumber"),7,"口座番号"),
+                    normalizeName(text(input.get("recipientName"),255,"振込先名義")))
+                : List.of(action, amount)));
+            if (account.get("transactionRequests") != null) {
+                requests = object(account.get("transactionRequests"));
+                if (requests.containsKey(id)) {
+                    var previous = object(requests.get(id));
+                    if (!fingerprint.equals(previous.get("fingerprint"))) throw error(409, "この取引番号は別の取引に使用されています。");
+                    return ok(map("account", publicAccount(account), "receipt", previous.get("receipt")));
+                }
+            }
+        }
+        if (withdrawal && account.get("pendingTransfer") != null) throw error(409, PENDING_TRANSFER_MESSAGE);
         Map<String,Object> destination=null,target=null;
-        if("transfer".equals(action)) {
+        if(transfer) {
             String bank=digits(input.get("bankCode"),4,"銀行コード"),branch=digits(input.get("branchCode"),3,"支店コード"),no=digits(input.get("accountNumber"),7,"口座番号"),name=text(input.get("recipientName"),255,"振込先名義");
+            if (account.get("pendingTransfer") != null) {
+                var pending = object(account.get("pendingTransfer"));
+                var saved = object(pending.get("destination"));
+                if (!saved.equals(map("bankCode",bank,"branchCode",branch,"accountNumber",no,"recipientName",name))
+                        || amount != number(pending.get("amount"))) {
+                    throw error(409, PENDING_TRANSFER_MESSAGE);
+                }
+                if (externalTransfer == null) throw error(503,"練習用銀行に接続できません。");
+                return preparedExternal(account, pending);
+            }
             for(Object value:accounts.values()) { Map<String,Object> a=object(value); if(bank.equals(a.get("bankCode"))&&branch.equals(a.get("branchCode"))&&no.equals(a.get("accountNumber"))) target=a; }
             if(target!=null) {
+                if(requestId==null) throw error(400, "取引番号が不正です。画面を再読み込みしてください。");
                 if(target.get("id").equals(account.get("id"))) throw error(400,"同じ口座への振込はできません。");
                 if(!normalizeName((String)target.get("name")).equals(normalizeName(name))&&!normalizeName((String)target.get("nameKana")).equals(normalizeName(name))) throw error(400,"振込先の口座名義が一致しません。");
             } else if(bank.equals(account.get("bankCode"))||externalTransfer==null||!externalTransfer.banks().containsKey(bank)) {
@@ -269,21 +326,69 @@ final class BankService {
         long after=add(before,deposit?amount:-amount);
         boolean external=destination!=null&&target==null;
         if(external) {
-            if(amount>9_999_999_999L) throw error(400,"他行振込は9,999,999,999円までです。");
-            try {
-                externalTransfer.send((String)account.get("bankCode"),(String)account.get("branchCode"),
-                    (String)account.get("accountNumber"),(String)account.get("nameKana"),
-                    (String)destination.get("bankCode"),(String)destination.get("branchCode"),
-                    (String)destination.get("accountNumber"),(String)destination.get("recipientName"),amount);
-            } catch(IllegalArgumentException e) {
-                throw error(400,e.getMessage());
-            } catch(IOException e) {
-                throw error(502,"振込先の練習用銀行から受信確認を取得できませんでした。");
-            }
+            if(amount>EXTERNAL_TRANSFER_MAX) throw error(400,"他行振込は9,999,999,999円までです。");
+            byte[] bytes = new byte[12];
+            RANDOM.nextBytes(bytes);
+            String id = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+            var pending = map("id", id, "destination", destination, "amount", amount);
+            account.put("pendingTransfer", pending);
+            return preparedExternal(account, pending);
         }
         if(target!=null) { target.put("balance",add(number(target.get("balance")),amount)); record(target,"振込入金",amount,"振込元: "+account.get("bankCode")+"/"+account.get("branchCode")+"/"+account.get("accountNumber")); }
         account.put("balance",after);
-        String kind=deposit?"入金":"withdraw".equals(action)?"出金":external?"他行振込（練習）":"振込";
+        String kind=deposit?"入金":"withdraw".equals(action)?"出金":"振込";
+        Result result = transactionReceipt(account, kind, amount, before, destination);
+        if (requestId != null) {
+            if (requests == null) {
+                requests = new LinkedHashMap<>();
+                account.put("transactionRequests", requests);
+            }
+            requests.put(requestId, map("fingerprint", fingerprint, "receipt", result.data().get("receipt")));
+        }
+        return result;
+    }
+
+    private Result preparedExternal(Map<String,Object> account, Map<String,Object> pending) {
+        return new Result(null, null, false, 202, new PendingTransfer((String)account.get("id"),
+            (String)pending.get("id"), (String)account.get("bankCode"), (String)account.get("branchCode"),
+            (String)account.get("accountNumber"), (String)account.get("nameKana"),
+            object(pending.get("destination")), number(pending.get("amount"))));
+    }
+
+    private Result sendExternal(PendingTransfer pending) {
+        Map<String,Object> destination = pending.destination();
+        try {
+            externalTransfer.send(pending.id(), pending.sourceBank(), pending.sourceBranch(), pending.sourceAccount(), pending.sourceName(),
+                (String)destination.get("bankCode"), (String)destination.get("branchCode"),
+                (String)destination.get("accountNumber"), (String)destination.get("recipientName"), pending.amount());
+        } catch (BankServer.TransferRejected e) {
+            finishExternal(pending, false);
+            throw error(e.status, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            finishExternal(pending, false);
+            throw error(400, e.getMessage());
+        } catch (IOException e) {
+            throw error(502, UNKNOWN_TRANSFER_MESSAGE);
+        }
+        return finishExternal(pending, true);
+    }
+
+    private Result finishExternal(PendingTransfer pending, boolean credited) {
+        try {
+            return store.transact(root -> {
+                var account = object(object(root.get("accounts")).get(pending.accountId()));
+                account.remove("pendingTransfer");
+                if (!credited) return null;
+                long before = number(account.get("balance"));
+                account.put("balance", add(before, -pending.amount()));
+                return transactionReceipt(account, "他行振込（練習）", pending.amount(), before, pending.destination());
+            });
+        } catch (UncheckedIOException e) {
+            throw error(502, UNKNOWN_TRANSFER_MESSAGE);
+        }
+    }
+
+    private Result transactionReceipt(Map<String,Object> account, String kind, long amount, long before, Map<String,Object> destination) {
         Map<String,Object> entry=record(account,kind,amount,destination==null?"":"振込先: "+destination.get("bankCode")+"/"+destination.get("branchCode")+"/"+destination.get("accountNumber"));
         return ok(map("account",publicAccount(account),"receipt",map("id",entry.get("id"),"kind",kind,"amount",amount,"before",before,"date",clock.instant().toString(),"destination",destination)));
     }
@@ -356,6 +461,20 @@ final class BankService {
                 for(Object row:array(a.get("entries"))) { var card=object(row); integer(card.get("amount"),1,"利用額"); text(card.get("merchant"),100,"利用先"); LocalDate.parse((String)card.get("date")); if(!Set.of("virtual-card","physical-card").contains(card.get("cardType"))) throw new IllegalArgumentException("card type"); }
                 var legacy=object(a.get("legacy")); number(legacy.get("quantity")); number(legacy.get("cost"));
                 if(!StockEngine.validPortfolio(object(a.get("portfolio")))||StockEngine.reservedCash(object(a.get("portfolio")))>number(a.get("balance"))) throw new IllegalArgumentException("portfolio");
+                if (a.get("pendingTransfer") != null) {
+                    var pending = object(a.get("pendingTransfer"));
+                    var destination = object(pending.get("destination"));
+                    long amount = integer(pending.get("amount"), 1, "振込金額");
+                    if (!text(pending.get("id"), 16, "振込番号").matches("[A-Za-z0-9_-]{16}")
+                            || amount > EXTERNAL_TRANSFER_MAX
+                            || amount > number(a.get("balance")) - StockEngine.reservedCash(object(a.get("portfolio")))) {
+                        throw new IllegalArgumentException("pending transfer");
+                    }
+                    digits(destination.get("bankCode"), 4, "銀行コード");
+                    digits(destination.get("branchCode"), 3, "支店コード");
+                    digits(destination.get("accountNumber"), 7, "口座番号");
+                    text(destination.get("recipientName"), 255, "振込先名義");
+                }
             }
             for(var entry:sessions.entrySet()) { var session=object(entry.getValue()); if(!entry.getKey().matches("[a-f0-9]{64}")||!accounts.containsKey(session.get("accountId"))) throw new IllegalArgumentException("session"); number(session.get("expiresAt")); }
             if(root.get("market")!=null&&!StockEngine.validMarket(object(root.get("market")))) throw new IllegalArgumentException("market");

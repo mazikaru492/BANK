@@ -44,7 +44,10 @@ public class BankHttpTest {
                 check(send(client,base,"POST","?action=deposit","{\"amount\":5000}",cookie,ORIGIN,"application/json").statusCode()==200,"deposit");
                 var logged=send(client,base,"GET","?action=session",null,cookie,null,null);
                 check(((Number)Json.object(Json.object(Json.parse(logged.body())).get("account")).get("balance")).longValue()==5000,"session balance");
-                check(send(client,base,"POST","?action=withdraw","{\"amount\":2000,\"pin\":\"1234\"}",cookie,ORIGIN,"application/json").statusCode()==200,"withdraw");
+                String withdrawal = "{\"amount\":2000,\"pin\":\"1234\",\"requestId\":\"9a1f40c3-f782-40a1-bceb-4c464cd2543e\"}";
+                var withdrawn = send(client,base,"POST","?action=withdraw",withdrawal,cookie,ORIGIN,"application/json");
+                check(withdrawn.statusCode()==200,"withdraw");
+                check(withdrawn.body().equals(send(client,base,"POST","?action=withdraw",withdrawal,cookie,ORIGIN,"application/json").body()),"HTTP withdrawal retry");
                 check(send(client,base,"POST","?action=deposit","{\"amount\":1,\"amount\":2}",cookie,ORIGIN,"application/json").statusCode()==400,"duplicate JSON key");
                 check(send(client,base,"POST","?action=deposit","[]",cookie,ORIGIN,"application/json").statusCode()==400,"object required");
                 check(send(client,base,"POST","?action=deposit","{}",cookie,ORIGIN,"text/plain").statusCode()==415,"JSON content type");
@@ -70,7 +73,7 @@ public class BankHttpTest {
                 String logs;
                 try(var paths=Files.list(logDirectory)) { logs=Files.readString(paths.findFirst().orElseThrow()); }
                 var rows=logs.lines().map(line->Json.object(Json.parse(line))).toList();
-                check(rows.size()==30,"all 30 requests logged: "+rows.size());
+                check(rows.size()==31,"all 31 requests logged: "+rows.size());
                 check(rows.stream().anyMatch(row->"login".equals(row.get("action"))&&((Number)row.get("status")).intValue()==401&&"failure".equals(row.get("outcome"))),"login failure logged");
                 for(String operation:new String[]{"register","login","deposit","withdraw","logout"}) check(rows.stream().anyMatch(row->operation.equals(row.get("action"))&&"success".equals(row.get("outcome"))),operation+" success logged");
                 check(rows.stream().allMatch(row->row.containsKey("requestId")&&row.containsKey("durationMs")&&row.get("time").toString().endsWith("+09:00")),"request identifiers and Japan timestamps");

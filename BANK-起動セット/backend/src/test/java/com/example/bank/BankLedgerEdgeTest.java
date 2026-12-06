@@ -14,7 +14,12 @@ import java.util.concurrent.Executors;
 public class BankLedgerEdgeTest {
     static Map<String,Object> map(Object... args) { return BankService.map(args); }
     static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
-    static BankService.Result call(BankService s,String method,String action,Map<String,Object> body,String token) { return s.execute(method,action,body,token,"edge-peer"); }
+    static BankService.Result call(BankService s,String method,String action,Map<String,Object> body,String token) {
+        if ("withdraw".equals(action) || "transfer".equals(action)) {
+            body.put("requestId", java.util.UUID.randomUUID().toString());
+        }
+        return s.execute(method,action,body,token,"edge-peer");
+    }
     static BankService.Result register(BankService s,String name) { return call(s,"POST","register",map("name",name,"nameKana","テスト","pin","1234","pinConfirmation","1234"),null); }
     static long balance(BankService s,String token) { return ((Number)Json.object(call(s,"GET","session",map(),token).data().get("account")).get("balance")).longValue(); }
     static void fails(int status,Runnable work) { try { work.run(); throw new AssertionError("expected "+status); } catch(BankException e) { check(e.status==status,"wrong status "+e.status); } }

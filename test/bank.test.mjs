@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import pg from 'pg';
 import { readFile } from 'node:fs/promises';
 import handler from '../api/bank.mjs';
 import { connectionOptions, closePool, getPool, sessionSchema, featureSchema, usesPostgres, postgresOptions, table } from '../lib/db.mjs';
 import { japanDate, addCardEntry } from '../lib/bank.mjs';
+import { migrateLegacyPins } from '../lib/pin-migration.mjs';
 import { companies, bookFor, feeFor, limitsFor, quantityForBudget, reservedCash } from '../assets/stocks.mjs';
 
 test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, { skip: !process.env.DB_HOST && !process.env.DATABASE_URL }, async t => {
@@ -44,12 +45,23 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
     for (const statement of featureSchema()) await pool.query(statement);
     await pool.query(`INSERT INTO ${table('kokyaku_master')} VALUES ('test-a','テスト太郎','テストタロウ','男','000','000','テスト','テスト','2000-01-01'),('test-b','テスト花子','テストハナコ','女','000','000','テスト','テスト','2000-01-01')`);
     await pool.query(`INSERT INTO ${table('kouza_master')} (account_id,customer_id,bank_code,branch_id,account_number,pin,balance) VALUES ('account-a','test-a','0158','999','9999998','0082',500),('account-b','test-b','0158','999','9999999','4321',300)`);
+    const migration = await pool.getConnection();
+    try {
+      await migration.beginTransaction();
+      assert.equal(await migrateLegacyPins(migration), 2);
+      assert.equal(await migrateLegacyPins(migration), 0);
+      await migration.commit();
+    } catch (error) {
+      await migration.rollback();
+      throw error;
+    } finally { migration.release(); }
     server = createServer(handler);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     let cookie = '';
     let withdrawalClient = false;
     async function request(action, input, extraHeaders = {}) {
+      if (['withdraw', 'transfer'].includes(action)) input = { requestId: randomUUID(), ...input };
       const response = await fetch(base + '/api/bank?action=' + action, {
         method: input === undefined ? 'GET' : 'POST',
         headers: { Origin: base, Cookie: cookie, 'Content-Type': 'application/json', ...(withdrawalClient ? { 'x-vercel-forwarded-for': '192.0.2.43' } : {}), ...extraHeaders },
@@ -79,6 +91,8 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.equal((await request('session')).data.account.id, 'account-a');
       assert.equal((await request('balance', { pin: credentials.pin })).data.receipt.amount, 500);
       assert.equal((await request('balance', { pin: '0000' })).status, 401);
+      const [[stored]] = await pool.execute(`SELECT pin FROM ${table('kouza_master')} WHERE account_id=?`, ['account-a']);
+      assert.equal(stored.pin, 'WEB');
     });
     await t.test('invalid amounts do not change balances', async () => {
       for (const amount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '100']) {
@@ -94,7 +108,12 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       const updates = await Promise.all([1, 1, 1].map(amount => request('deposit', { amount })));
       updates.forEach(result => assert.equal(result.status, 200));
       assert.deepEqual(await balances(), [603, 300]);
-      assert.equal((await request('withdraw', { amount: 10, pin: credentials.pin })).data.account.balance, 593);
+      const withdrawal = { amount: 10, pin: credentials.pin, requestId: '9a1f40c3-f782-40a1-bceb-4c464cd2543e' };
+      assert.equal((await request('withdraw', { ...withdrawal, requestId: null })).status, 400);
+      const withdrawals = await Promise.all([request('withdraw', withdrawal), request('withdraw', withdrawal)]);
+      assert.deepEqual(withdrawals.map(result => result.status), [200, 200]);
+      assert.equal(withdrawals[0].data.account.balance, 593);
+      assert.deepEqual(withdrawals[1].data.receipt, withdrawals[0].data.receipt);
       assert.equal((await request('withdraw', { amount: 1000, pin: credentials.pin })).status, 409);
     });
     const transfer = { bankCode: '0158', branchCode: '999', accountNumber: '9999999', recipientName: 'テスト ハナコ', amount: 20, pin: credentials.pin };
@@ -102,8 +121,11 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.equal((await request('transfer', { ...transfer, recipientName: '別人' })).status, 400);
       assert.equal((await request('transfer', { ...transfer, accountNumber: '0000000' })).status, 404);
       assert.equal((await request('transfer', { ...transfer, accountNumber: credentials.accountNumber })).status, 400);
-      const result = await request('transfer', transfer);
+      const keyed = { ...transfer, requestId: '0981f276-dcb5-47cc-830a-06c21067e952' };
+      const result = await request('transfer', keyed);
       assert.equal(result.status, 200);
+      assert.deepEqual((await request('transfer', keyed)).data.receipt, result.data.receipt);
+      assert.equal((await request('transfer', { ...keyed, amount: 21 })).status, 409);
       assert.equal(result.data.receipt.destination.recipientName, 'テスト花子');
       assert.deepEqual(await balances(), [573, 320]);
       const [[row]] = await pool.query(`SELECT COUNT(*) AS count FROM ${table('torihiki_table')} WHERE deal_code IN ('3','4')`);
@@ -295,7 +317,7 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       }
       assert.equal((await request('register', signup, { Origin: 'https://other.example' })).status, 403);
       const [[count]] = await pool.execute(`SELECT COUNT(*) AS total FROM ${table('bank_registered_accounts')}`);
-      assert.equal(Number(count.total), 0);
+      assert.equal(Number(count.total), 2); // Only the migrated legacy accounts.
     });
     await t.test('anonymous registration creates a zero-balance account with a private hashed PIN and session', async () => {
       const result = await request('register', { ...signup, balance: 999999, accountNumber: credentials.accountNumber, bankCode: '0158', branchCode: '999' });
@@ -347,7 +369,7 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       const accounts = [registered, ...results.map(result => result.data.account)];
       assert.equal(new Set(accounts.map(account => account.id)).size, 3);
       assert.equal(new Set(accounts.map(account => account.accountNumber)).size, 3);
-      const [rows] = await pool.execute(`SELECT pin_hash FROM ${table('bank_registered_accounts')}`);
+      const [rows] = await pool.execute(`SELECT pin_hash FROM ${table('bank_registered_accounts')} WHERE account_id IN (?, ?, ?)`, accounts.map(account => account.id));
       assert.equal(new Set(rows.map(row => row.pin_hash)).size, 3);
     });
     await t.test('a session creation failure rolls back the entire registration', async () => {

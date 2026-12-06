@@ -23,6 +23,10 @@ public class BankServiceTest {
         catch(BankException e) { check(e.status == status,"status " + e.status + ":" + e.getMessage()); }
     }
     private static BankService.Result call(BankService service,String method,String action,Map<String,Object> input,String token) {
+        if (("withdraw".equals(action) || "transfer".equals(action)) && !input.containsKey("requestId")) {
+            input = new java.util.LinkedHashMap<>(input);
+            input.put("requestId", java.util.UUID.randomUUID().toString());
+        }
         return service.execute(method,action,input,token,"test-client");
     }
     public static void main(String[] args) throws Exception {
@@ -49,28 +53,48 @@ public class BankServiceTest {
             fails(400,()->call(service,"POST","deposit",map("amount","50"),aToken));
             fails(401,()->call(service,"POST","withdraw",map("amount",1L,"pin","0000"),aToken));
             call(service,"POST","settings",map("limit",2000L,"pin","1234"),aToken);
-            call(service,"POST","withdraw",map("amount",1000L,"pin","1234"),aToken);
+            var withdrawal = map("amount",1000L,"pin","1234","requestId","9a1f40c3-f782-40a1-bceb-4c464cd2543e");
+            fails(400,()->service.execute("POST","withdraw",map("amount",1000L,"pin","1234"),aToken,"test-client"));
+            var firstWithdrawal = call(service,"POST","withdraw",withdrawal,aToken);
+            check(firstWithdrawal.data().get("receipt").equals(call(service,"POST","withdraw",withdrawal,aToken).data().get("receipt")),
+                "a withdrawal retry returns the original receipt");
             fails(409,()->call(service,"POST","withdraw",map("amount",1500L,"pin","1234"),aToken));
             var transfer=map("amount",3000L,"pin","1234","bankCode",b.get("bankCode"),"branchCode",b.get("branchCode"),"accountNumber",b.get("accountNumber"),"recipientName",b.get("name"));
-            call(service,"POST","transfer",transfer,aToken);
+            transfer.put("requestId","0981f276-dcb5-47cc-830a-06c21067e952");
+            var firstTransfer = call(service,"POST","transfer",transfer,aToken);
+            check(firstTransfer.data().get("receipt").equals(call(service,"POST","transfer",transfer,aToken).data().get("receipt")),
+                "a transfer retry returns the original receipt");
             check(balance(service,aToken)==6000 && balance(service,bToken)==3000,"both transfer balances");
             var bad=map();bad.putAll(transfer);bad.put("recipientName","別人");
+            fails(409,()->call(service,"POST","transfer",bad,aToken));
+            bad.remove("requestId");
             fails(400,()->call(service,"POST","transfer",bad,aToken));
             check(balance(service,aToken)==6000 && balance(service,bToken)==3000,"failed transfer rolled back");
-            BankService unavailableBank = new BankService(store,clock,new BankServer.ExternalTransfer() {
+            var sentIds = new java.util.ArrayList<String>();
+            BankServer.ExternalTransfer receivingBank = new BankServer.ExternalTransfer() {
                 public Map<String,String> banks() { return Map.of("0001","試験銀行"); }
-                public void send(String sourceBank,String sourceBranch,String sourceAccount,String sourceName,
+                public void send(String id,String sourceBank,String sourceBranch,String sourceAccount,String sourceName,
                                  String bank,String branch,String account,String recipient,long amount) throws IOException {
-                    throw new IOException("No receipt from receiving bank");
+                    sentIds.add(id);
+                    if (sentIds.size() == 1) throw new IOException("No receipt from receiving bank");
+                    throw new BankServer.TransferRejected(404, "Recipient not found");
                 }
-            });
+            };
+            BankService unavailableBank = new BankService(store,clock,receivingBank);
             String stateBeforeExternal = Files.readString(directory.resolve("state.json"));
             var external = map("bankCode","0001","branchCode","001","accountNumber","1234567",
                 "recipientName","ヤマダ タロウ","amount",100L,"pin","1234");
             fails(502,()->call(unavailableBank,"POST","transfer",external,aToken));
             check(balance(unavailableBank,aToken)==6000,"no debit without an external acknowledgement");
+            fails(409,()->call(unavailableBank,"POST","withdraw",map("amount",100L,"pin","1234"),aToken));
+            var newTransfer = new java.util.LinkedHashMap<>(transfer);
+            newTransfer.remove("requestId");
+            fails(409,()->call(unavailableBank,"POST","transfer",newTransfer,aToken));
+            BankService restarted = new BankService(store,clock,receivingBank);
+            fails(404,()->call(restarted,"POST","transfer",external,aToken));
+            check(sentIds.size()==2 && sentIds.get(0).equals(sentIds.get(1)), "retries use the persisted transfer ID");
             check(stateBeforeExternal.equals(Files.readString(directory.resolve("state.json"))),
-                "no saved ledger changes without an external acknowledgement");
+                "no saved ledger changes after definitive rejection");
             fails(400,()->call(service,"POST","card-entry",map("cardType","virtual-card","date","2026-02-30","merchant","書店","amount",100L),aToken));
             call(service,"POST","card-entry",map("cardType","virtual-card","date","2026-11-11","merchant","書店","amount",100L),aToken);
             check(Json.array(call(service,"GET","statements",map(),aToken).data().get("entries")).size()==1,"entry stored");
@@ -104,6 +128,9 @@ public class BankServiceTest {
         try(BankStore store = new BankStore(directory)) {
             BankService service=new BankService(store,clock);
             check(balance(service,savedToken)==6012,"restart balance/session persistence");
+            var replay = call(service,"POST","withdraw",map("amount",1000L,"pin","1234","requestId","9a1f40c3-f782-40a1-bceb-4c464cd2543e"),savedToken);
+            check(Json.object(replay.data().get("receipt")).get("before").equals(10000L) && balance(service,savedToken)==6012,
+                "withdrawal retries after restart do not change the current balance");
             BankService later=new BankService(store,Clock.offset(clock,java.time.Duration.ofHours(9)));
             check(call(later,"GET","session",map(),savedToken).data().get("account")==null,"session expires");
             fails(401,()->call(later,"GET","history",map(),savedToken));

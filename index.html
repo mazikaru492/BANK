@@ -1245,6 +1245,24 @@
       // 1円以上の安全な整数だけを取引金額として受け付ける。
       const isValidAmount = (value) => Number.isSafeInteger(value) && value >= 1;
 
+      const pendingTransactions = new Map();
+      const transactionRequest = async (kind, input) => {
+        const details = [account.id, kind, input.amount];
+        if (kind === "transfer") {
+          details.push(input.bankCode, input.branchCode, input.accountNumber,
+            input.recipientName.normalize("NFKC").replace(/\s/gu, ""));
+        }
+        // Save only a fingerprint and request ID in the browser, never the PIN.
+        const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(details)));
+        const key = "manabi-transaction:" + Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+        let requestId = pendingTransactions.get(key);
+        try { requestId ??= sessionStorage.getItem(key); } catch { /* Retry in this page. */ }
+        requestId ??= crypto.randomUUID();
+        pendingTransactions.set(key, requestId);
+        try { sessionStorage.setItem(key, requestId); } catch { /* Retry in this page. */ }
+        return { key, requestId };
+      };
+
       const performTransaction = async (kind, input, form) => {
         if (transactionPending) return;
         transactionPending = true;
@@ -1254,7 +1272,12 @@
         if (kind === "balance") document.querySelector("#balance-result").hidden = true;
         try {
           showNotice(notice, "処理中です。", "");
-          const data = await api(kind, input);
+          const transaction = kind === "withdraw" || kind === "transfer" ? await transactionRequest(kind, input) : null;
+          const data = await api(kind, transaction ? { ...input, requestId: transaction.requestId } : input);
+          if (transaction) {
+            pendingTransactions.delete(transaction.key);
+            try { sessionStorage.removeItem(transaction.key); } catch { /* Storage can be unavailable. */ }
+          }
           applyAccount(data.account);
           if (kind === "balance") document.querySelector("#balance-result").hidden = false;
           showNotice(notice, `${data.receipt.kind}が完了しました。現在の残高: ${formatYen(balance)}`, "success");

@@ -1,6 +1,7 @@
 import mysql from 'mysql2/promise';
 import { readFile } from 'node:fs/promises';
 import { connectionOptions, sessionSchema, featureSchema } from '../lib/db.mjs';
+import { migrateLegacyPins } from '../lib/pin-migration.mjs';
 
 const source = process.argv[2];
 if (!source) {
@@ -21,30 +22,30 @@ try {
   await connection.query('CREATE DATABASE IF NOT EXISTS ?? CHARACTER SET utf8mb4', [database]);
   await connection.changeUser({ database });
   for (const definition of definitions) await connection.query(definition);
+  await connection.query(sessionSchema);
+  for (const statement of featureSchema()) await connection.query(statement);
   const counts = [];
   for (const table of tables) {
     const [[row]] = await connection.query('SELECT COUNT(*) AS count FROM ??', [table]);
     counts.push(Number(row.count));
   }
-  if (counts.some(count => count > 0)) {
-    if (!counts[0] || !counts[1]) throw new Error('Database is partially populated; import stopped to preserve existing data.');
-    console.log('Existing data retained; no SQL data was overwritten.');
-  } else {
-    await connection.beginTransaction();
-    try {
+  const hasData = counts.some(count => count > 0);
+  if (hasData && (!counts[0] || !counts[1])) throw new Error('Database is partially populated; import stopped to preserve existing data.');
+  await connection.beginTransaction();
+  try {
+    if (!hasData) {
       for (const table of tables) {
         const inserts = dump.match(new RegExp('^INSERT INTO `' + table + '` VALUES [^\\r\\n]+;', 'gm')) || [];
         for (const statement of inserts) await connection.query(statement);
       }
-      await connection.commit();
-    } catch (error) {
-      await connection.rollback();
-      throw error;
     }
-    console.log('Imported SQL data.');
+    await migrateLegacyPins(connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
   }
-  await connection.query(sessionSchema);
-  for (const statement of featureSchema()) await connection.query(statement);
+  console.log(hasData ? 'Existing bank data retained; legacy PIN migration complete.' : 'Imported SQL data with hashed PINs.');
   for (const table of tables) {
     const [[row]] = await connection.query('SELECT COUNT(*) AS count FROM ??', [table]);
     console.log(`${table}: ${row.count} rows`);

@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
-import { postgresOptions, featureSchema } from '../lib/db.mjs';
+import { postgresOptions, postgresSql, featureSchema } from '../lib/db.mjs';
 import { readBankDump, dumpColumns } from '../lib/sql-dump.mjs';
+import { migrateLegacyPins } from '../lib/pin-migration.mjs';
 
 const source = process.argv[2];
 if (!source || !process.env.DATABASE_URL) {
@@ -32,6 +33,7 @@ try {
     }
     console.log('SQL data imported to the private bank schema.');
   }
+  await migrateLegacyPins({ execute: async (sql, values) => [(await client.query(postgresSql(sql), values)).rows] });
   await client.query('COMMIT');
   for (const name of Object.keys(dumpColumns)) {
     const result = await client.query(`SELECT COUNT(*) AS count FROM bank.${name}`);

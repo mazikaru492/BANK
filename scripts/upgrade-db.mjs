@@ -1,7 +1,17 @@
 import { closePool, databaseConfigured, featureSchema, getPool } from '../lib/db.mjs';
+import { migrateLegacyPins } from '../lib/pin-migration.mjs';
 
 if (!databaseConfigured()) throw new Error('Configure DB_HOST or DATABASE_URL before upgrading.');
 try {
   for (const statement of featureSchema()) await getPool().query(statement);
-  console.log('Feature tables ready. Existing bank data retained.');
+  const connection = await getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const count = await migrateLegacyPins(connection);
+    await connection.commit();
+    console.log(`Feature tables ready. Migrated legacy PINs: ${count}.`);
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally { connection.release(); }
 } finally { await closePool(); }
