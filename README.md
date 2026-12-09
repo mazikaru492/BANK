@@ -11,30 +11,33 @@
          → PC Bの認証付き中継 → PC AのJava → PC AのJSON
 ```
 
-PC AではJava APIを起動し、PC Bでは`start-vercel-gateway.cmd`を実行してください。中継は127.0.0.1:18090だけで待ち受け、256bitのトークンを検証してからJavaへ転送します。通常の`npm start`と併用できます。ngrokは既存の認証済みアカウントと固定dev domainを使います。ルーターやファイアウォールの外部公開設定は変更しません。
+PC AではJava APIを起動し、PC Bでは`start-vercel-gateway.cmd`を実行してください。中継は127.0.0.1:18090だけで待ち受け、256ビットのトークンを検証します。別端末のJava APIへ接続する場合は、[バックエンドの起動手順](BANK-起動セット/backend/README.md)に従ってHTTPSとサービス間認証を設定し、Java APIのポートはPC Bだけが接続できるようにします。
 
 PC Bの`.env.gateway.local`には中継トークンと接続設定があります。Git・Vercelの配布物には含めません。削除・共有しないでください。同じトークンをVercelの暗号化環境変数`BANK_GATEWAY_TOKEN`へ設定し、`BANK_BACKEND_URL`にはHTTPSトンネルURLを設定します。Vercelの環境変数は本番用に設定し、変更時は再デプロイします。接続失敗時に以前のDBへ切り替える動作はありません。
 
+Java APIとPC Bの中継には、公開中継用とは別の `BANK_JAVA_SERVICE_TOKEN` を設定してください。同じ端末でJavaと中継を動かす場合も必要です。
+
 **利用中はPC A・PC Bの両方を起動したままにしてください。** PC Bを終了した後は、再度中継を起動します。ngrok無料プランの利用上限を超えると接続できません。URLが変更された場合もVercelの接続先更新が必要です。中継をPC Aへ移すには、PC Aでのトンネル設定が別途必要です。
 
-現在のJava側の試行制限は、同じ中継を使う全利用者で新規登録5回/15分、誤PIN100回/15分を共有します。口座単位の誤PIN10回/15分も適用します。今回の連携は既存Supabase口座の移行を行いません。
+公開経由の試行制限はVercelで取得した接続元IPごとに適用されます。新規登録はIPごとに5回/15分、誤PINはIPごとに100回/15分、口座ごとに10回/15分です。
 
 ## Javaバックエンドと別端末で起動
 
-PC A: [bank_backend](https://github.com/murata-ktc/bank_backend) の `BankServer.java` を起動します。今回修正したJava側の起動手順は、そのリポジトリのREADMEを参照してください。
+PC Aでは、このリポジトリの[バックエンド起動手順](BANK-起動セット/backend/README.md)に沿ってJava APIを起動します。
 
 PC B: Node.js 22以上で次を実行します。フロントエンドの配信とAPIの転送にNode.jsを使います。業務処理はPC AのJavaで実行します。
 
 ```powershell
-$env:BANK_BACKEND_URL = "http://172.22.80.175:8080"
+$env:BANK_BACKEND_URL = "https://bank-api.example.test:8080"
+# BANK_JAVA_SERVICE_TOKEN と、必要に応じて NODE_EXTRA_CA_CERTS を設定してから起動
 npm start
 ```
 
-PC Bのブラウザで http://localhost:8000 を開きます。`BANK_BACKEND_URL`を省略した場合も上記IPへ接続します。MySQLの設定やDBインポートは、この構成の起動には不要です。
+PC Bのブラウザで http://localhost:8000 を開きます。接続先はPC Aの証明書に登録された名前に置き換えてください。同じPCで動かす場合の既定値は`http://127.0.0.1:8080`です。
 
 ```text
 ブラウザ → PC B http://localhost:8000/api/bank
-         → PC A http://172.22.80.175:8080/api/bank
+         → PC A HTTPS /api/bank
 ```
 
 ブラウザのfetchは相対URLと `credentials: "include"` を使います。PC BのサーバーはCookie・Origin・JSON本文をJavaへ転送し、JavaのSet-Cookieをブラウザへ返します。接続失敗は502を返します。PC Bの `/api/bank` は旧Node.js APIではなくJavaに接続します。
@@ -84,6 +87,8 @@ java -cp ../.artifacts/zengin-routing ZenginSending 0009 0005
 応答のバイト数が表示されれば往復成功です。同じPCで受信先を追加する場合は、`bankinfo.txt` で中継の `5020` と重複しない個別のポートを指定し、変更後にサーバーを再起動します。複数の銀行宛ての明細は銀行ごとに別の電文で送信します。
 
 以前の `11/ZenginClient.java` と `11/ZenginServer.java` で固定転送を試す場合は、それらをコンパイルし、中継を `ZenginSystemServer 5020 localhost 5021`、受信側を `ZenginServer 5021` で起動します。
+
+`11/` と `new/` のサーバーは授業用の単体動作確認向けです。通常の起動は `BANK-起動セット/backend/run.ps1` を使います。このスクリプトは稼働用ソースを直接指定し、実験用サーバーや Spring のコントローラースタブをビルド対象に含めません。
 
 この手順はサンプル電文の送受信用です。Web画面の操作には上記のJava HTTP APIを使います。
 
@@ -146,7 +151,7 @@ DBモードでは顧客・口座・PINハッシュ・セッションを同じト
 
 デモモードでは残高・保有数量・当日の出金額・上限・手入力明細をブラウザに保存し、再読み込みや再ログイン後も復元します。DBモードではこれらを口座ごとにDBに保存します（背景のみブラウザ保存）。
 
-DB更新コマンドは追加テーブルを作成し、旧口座のPINをハッシュ化してDBの平文PIN欄を置き換えます。先頭の0を含め、ログイン時の暗証番号や残高・取引履歴はそのままです。
+DB更新コマンドは追加テーブルを作成し、旧口座のPINをハッシュ化して旧PIN列を削除します。先頭の0を含め、ログイン時の暗証番号や残高・取引履歴はそのままです。既存DBでは、書き込みを止めてバックアップを取り、DB更新後に新しいAPIを起動してください。
 
 ```powershell
 # このPCのMySQL

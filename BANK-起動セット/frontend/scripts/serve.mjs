@@ -3,10 +3,13 @@ import { request as httpsRequest } from 'node:https';
 import { readFile } from 'node:fs/promises';
 
 const port = Number(process.env.PORT || 8000);
+const serviceToken = process.env.BANK_JAVA_SERVICE_TOKEN;
 const backend = new URL(process.env.BANK_BACKEND_URL || 'http://127.0.0.1:8080');
-if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password
-    || backend.pathname !== '/' || backend.search || backend.hash) {
-  throw new Error('BANK_BACKEND_URL must be an HTTP(S) origin without credentials or a path');
+const local = ['127.0.0.1', '[::1]', 'localhost'].includes(backend.hostname);
+if (backend.username || backend.password || backend.pathname !== '/' || backend.search || backend.hash
+    || !(backend.protocol === 'https:' || (local && backend.protocol === 'http:'))
+    || ((!local || serviceToken) && !/^[A-Za-z0-9_-]{43,128}$/.test(serviceToken || ''))) {
+  throw new Error('The Java API requires a secure origin and a valid service token for remote connections');
 }
 
 function proxyBank(req, res) {
@@ -25,6 +28,10 @@ function proxyBank(req, res) {
   const target = new URL('/api/bank', backend);
   target.search = new URL(req.url, 'http://localhost').search;
   const headers = {};
+  if (serviceToken) {
+    headers['x-bank-service-token'] = serviceToken;
+    headers['x-bank-client-address'] = req.socket.remoteAddress;
+  }
   for (const name of ['content-type', 'cookie', 'origin', 'accept']) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
@@ -53,9 +60,10 @@ function proxyBank(req, res) {
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   if (path === '/api/bank') return proxyBank(req, res);
-  if (/^\/assets\/(stocks|stock-companies|demo-accounts)\.mjs$/.test(path) && ['GET', 'HEAD'].includes(req.method)) {
+  if (/^\/assets\/(?:(stocks|stock-companies|demo-accounts|bank-app)\.mjs|bank-app\.css)$/.test(path) && ['GET', 'HEAD'].includes(req.method)) {
     const script = await readFile(new URL('..' + path, import.meta.url));
-    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+    const type = path.endsWith('.css') ? 'text/css' : 'text/javascript';
+    res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
     return res.end(req.method === 'HEAD' ? undefined : script);
   }
   if (/^\/assets\/backgrounds\/(sakura|forest|sea)\.jpg$/.test(path) && ['GET', 'HEAD'].includes(req.method)) {
@@ -68,7 +76,11 @@ const server = createServer(async (req, res) => {
   if (['/', '/index.html'].includes(path) && ['GET', 'HEAD'].includes(req.method)) {
     try {
       const html = await readFile(new URL('../index.html', import.meta.url));
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY'
+      });
       return res.end(req.method === 'HEAD' ? undefined : html);
     } catch { res.writeHead(500); return res.end('Could not load the application.'); }
   }

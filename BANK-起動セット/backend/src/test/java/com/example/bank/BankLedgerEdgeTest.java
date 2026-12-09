@@ -15,7 +15,7 @@ public class BankLedgerEdgeTest {
     static Map<String,Object> map(Object... args) { return BankService.map(args); }
     static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
     static BankService.Result call(BankService s,String method,String action,Map<String,Object> body,String token) {
-        if ("withdraw".equals(action) || "transfer".equals(action)) {
+        if (java.util.Set.of("deposit","withdraw","transfer").contains(action) && !body.containsKey("requestId")) {
             body.put("requestId", java.util.UUID.randomUUID().toString());
         }
         return s.execute(method,action,body,token,"edge-peer");
@@ -53,7 +53,8 @@ public class BankLedgerEdgeTest {
             long current=balance(s,ta);
             fails(409,()->call(s,"POST","withdraw",map("amount",current,"pin","1234"),ta));
             fails(409,()->call(s,"POST","invest-buy",map("quantity",10L,"price",1000L,"pin","1234"),ta));
-            call(s,"POST","stock-cancel",map("id",order.get("id")),ta);
+            fails(401,()->call(s,"POST","stock-cancel",map("id",order.get("id"),"pin","0000"),ta));
+            call(s,"POST","stock-cancel",map("id",order.get("id"),"pin","1234"),ta);
             call(s,"POST","withdraw",map("amount",current,"pin","1234"),ta);
             check(balance(s,ta)==0,"cancel releases reservation");
             String tc=register(s,"口座C").token();

@@ -14,5 +14,12 @@ docs
 *.sqlite
 *.class
 *.java
+*.xlsx
+*.p12
+*.pfx
+*.key
+/new/
+/new.zip
+/BANK-起動セット/backend/
 11
 20261028川西

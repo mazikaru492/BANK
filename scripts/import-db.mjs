@@ -1,7 +1,8 @@
 import mysql from 'mysql2/promise';
 import { readFile } from 'node:fs/promises';
 import { connectionOptions, sessionSchema, featureSchema } from '../lib/db.mjs';
-import { migrateLegacyPins } from '../lib/pin-migration.mjs';
+import { dropLegacyPinColumn, insertDumpRows, migrateLegacyPins } from '../lib/pin-migration.mjs';
+import { readBankDump } from '../lib/sql-dump.mjs';
 
 const source = process.argv[2];
 if (!source) {
@@ -33,17 +34,22 @@ try {
   if (hasData && (!counts[0] || !counts[1])) throw new Error('Database is partially populated; import stopped to preserve existing data.');
   await connection.beginTransaction();
   try {
-    if (!hasData) {
-      for (const table of tables) {
-        const inserts = dump.match(new RegExp('^INSERT INTO `' + table + '` VALUES [^\\r\\n]+;', 'gm')) || [];
-        for (const statement of inserts) await connection.query(statement);
-      }
-    }
     await migrateLegacyPins(connection);
     await connection.commit();
   } catch (error) {
     await connection.rollback();
     throw error;
+  }
+  await dropLegacyPinColumn(connection);
+  if (!hasData) {
+    await connection.beginTransaction();
+    try {
+      await insertDumpRows(connection, readBankDump(dump));
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    }
   }
   console.log(hasData ? 'Existing bank data retained; legacy PIN migration complete.' : 'Imported SQL data with hashed PINs.');
   for (const table of tables) {

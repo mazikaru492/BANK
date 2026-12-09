@@ -3,15 +3,22 @@ package com.example.bank;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -21,6 +28,8 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
 
 /** Standalone standard-Java API. No default account or default PIN is created. */
 public final class BankServer {
@@ -47,15 +56,31 @@ public final class BankServer {
         Set<String> origins=Arrays.stream(env.getOrDefault("BANK_ALLOWED_ORIGINS","http://localhost:8000").split(","))
             .map(String::trim).filter(value->!value.isEmpty()).collect(Collectors.toUnmodifiableSet());
         boolean secure=Boolean.parseBoolean(env.getOrDefault("BANK_COOKIE_SECURE","false"));
+        InetAddress bind=InetAddress.getByName(env.getOrDefault("BANK_BIND_ADDRESS","127.0.0.1"));
+        String serviceToken=env.getOrDefault("BANK_JAVA_SERVICE_TOKEN","");
+        String keyStore=env.getOrDefault("BANK_TLS_KEYSTORE","");
+        if (bind.isAnyLocalAddress() || (!bind.isLoopbackAddress() && (keyStore.isEmpty() || serviceToken.isEmpty()))) {
+            throw new IllegalArgumentException("A specific LAN address requires TLS and a Java service token");
+        }
+        if (!serviceToken.isEmpty() && !serviceToken.matches("[A-Za-z0-9_-]{43,128}")) {
+            throw new IllegalArgumentException("Invalid BANK_JAVA_SERVICE_TOKEN");
+        }
+        SSLContext tls=keyStore.isEmpty()?null:loadTls(keyStore,env.getOrDefault("BANK_TLS_PASSWORD",""));
         BankStore store=new BankStore(Path.of(env.getOrDefault("BANK_DATA_DIR","data")));
         HttpServer server=null;
         ThreadPoolExecutor executor=new ThreadPoolExecutor(4,8,60,TimeUnit.SECONDS,new ArrayBlockingQueue<>(64),new ThreadPoolExecutor.CallerRunsPolicy());
         try {
             AuditLog audit=new AuditLog(Path.of(env.getOrDefault("BANK_DATA_DIR","data")).resolve("logs"),Clock.systemUTC());
             BankService service=new BankService(store,Clock.systemUTC(),externalTransfer);
-            BankHandler handler=new BankHandler(service,origins,secure,audit);
+            BankHandler handler=new BankHandler(service,origins,secure,audit,serviceToken);
             int port=Integer.parseInt(env.getOrDefault("BANK_PORT","8080"));
-            server=HttpServer.create(new InetSocketAddress("0.0.0.0",port),64);
+            InetSocketAddress endpoint=new InetSocketAddress(bind,port);
+            if (tls==null) server=HttpServer.create(endpoint,64);
+            else {
+                HttpsServer https=HttpsServer.create(endpoint,64);
+                server=https;
+                https.setHttpsConfigurator(new HttpsConfigurator(tls));
+            }
             server.createContext("/api/bank",handler);
             server.setExecutor(executor);
             HttpServer running=server;
@@ -65,7 +90,7 @@ public final class BankServer {
                 try { store.close(); } catch(IOException ignored) { System.err.println("Could not release bank data lock"); }
             }));
             server.start();
-            System.out.println("Bank API: http://localhost:"+server.getAddress().getPort()+"/api/bank");
+            System.out.println("Bank API: "+(tls==null?"HTTP ":"HTTPS ")+server.getAddress()+"/api/bank");
             System.out.println("Bank logs: "+audit.directory());
             audit.write("server_started",Map.of("port",server.getAddress().getPort()));
         } catch(IOException|RuntimeException e) {
@@ -74,19 +99,40 @@ public final class BankServer {
         }
     }
 
+    private static SSLContext loadTls(String file,String secret) throws IOException {
+        if (secret.isEmpty()) throw new IllegalArgumentException("BANK_TLS_PASSWORD is required");
+        char[] password=secret.toCharArray();
+        try (var input=Files.newInputStream(Path.of(file))) {
+            KeyStore keys=KeyStore.getInstance("PKCS12");
+            keys.load(input,password);
+            KeyManagerFactory managers=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            managers.init(keys,password);
+            SSLContext tls=SSLContext.getInstance("TLS");
+            tls.init(managers.getKeyManagers(),null,null);
+            return tls;
+        } catch (GeneralSecurityException e) {
+            throw new IOException("Could not initialize Java API TLS",e);
+        } finally { Arrays.fill(password,'\0'); }
+    }
+
     static final class BankHandler implements HttpHandler {
         private static final int MAX_BODY=16384;
         private final BankService service;
         private final Set<String> allowedOrigins;
         private final boolean secure;
         private final AuditLog audit;
+        private final byte[] serviceToken;
 
         BankHandler(BankService service,Set<String> allowedOrigins,boolean secure) {
             this(service,allowedOrigins,secure,null);
         }
         BankHandler(BankService service,Set<String> allowedOrigins,boolean secure,AuditLog audit) {
+            this(service,allowedOrigins,secure,audit,"");
+        }
+        BankHandler(BankService service,Set<String> allowedOrigins,boolean secure,AuditLog audit,String serviceToken) {
             this.service=service; this.allowedOrigins=Set.copyOf(allowedOrigins); this.secure=secure;
             this.audit=audit;
+            this.serviceToken=serviceToken.getBytes(StandardCharsets.US_ASCII);
             if(allowedOrigins.isEmpty()) throw new IllegalArgumentException("At least one frontend origin is required");
             for(String origin:allowedOrigins) {
                 URI uri=URI.create(origin);
@@ -95,6 +141,25 @@ public final class BankServer {
                     throw new IllegalArgumentException("BANK_ALLOWED_ORIGINS must contain exact HTTP(S) origins");
                 }
             }
+        }
+        private String clientAddress(HttpExchange exchange) throws IOException {
+            if (serviceToken.length != 0) {
+                var tokens=exchange.getRequestHeaders().getOrDefault("X-Bank-Service-Token",java.util.List.of());
+                if (tokens.size()!=1 || !MessageDigest.isEqual(serviceToken,tokens.get(0).getBytes(StandardCharsets.UTF_8))) {
+                    throw new BankException(401,"中継サーバーの認証が必要です。");
+                }
+                var addresses=exchange.getRequestHeaders().getOrDefault("X-Bank-Client-Address",java.util.List.of());
+                if (addresses.size()==1) {
+                    String address=addresses.get(0);
+                    if (address.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}") || (address.contains(":") && address.matches("[0-9A-Fa-f:.]{2,45}"))) {
+                        try { return InetAddress.getByName(address).getHostAddress(); }
+                        catch (java.net.UnknownHostException e) { throw new BankException(400,"接続元が不正です。"); }
+                    }
+                    throw new BankException(400,"接続元が不正です。");
+                }
+                if (!addresses.isEmpty()) throw new BankException(400,"接続元が不正です。");
+            }
+            return exchange.getRemoteAddress().getAddress().getHostAddress();
         }
         private void send(HttpExchange exchange,int status,Map<String,Object> value) throws IOException {
             byte[] bytes=Json.stringify(value).getBytes(StandardCharsets.UTF_8);
@@ -156,6 +221,7 @@ public final class BankServer {
             exchange.getResponseHeaders().set("Vary","Origin");
             try {
                 if(!"/api/bank".equals(exchange.getRequestURI().getRawPath())) throw new BankException(404,"APIが見つかりません。");
+                String client=clientAddress(exchange);
                 String origin=exchange.getRequestHeaders().getFirst("Origin"),method=exchange.getRequestMethod();
                 if(exchange.getRequestHeaders().getOrDefault("Origin",java.util.List.of()).size()>1
                     ||(origin!=null&&!allowedOrigins.contains(origin))||(!"GET".equals(method)&&origin==null)) throw new BankException(403,"この送信元からは操作できません。");
@@ -176,8 +242,6 @@ public final class BankServer {
                 String action=action(exchange);
                 operation=Set.of("session","register","login","logout","delete-account","history","settings","investment","stocks","stock-order","stock-cancel","invest-buy","invest-sell","statements","card-entry","deposit","withdraw","transfer","balance").contains(action)?action:"unknown";
                 Map<String,Object> input="POST".equals(method)?body(exchange):new LinkedHashMap<>();
-                // Forwarded headers are not trusted. Java sees the peer (normally PC B).
-                String client=exchange.getRemoteAddress().getAddress().getHostAddress();
                 BankService.Result result=service.execute(method,action,input,token(exchange),client);
                 if(result.token()!=null) cookie(exchange,result.token(),28800);
                 if(result.clearCookie()) cookie(exchange,"",0);

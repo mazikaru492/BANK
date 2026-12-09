@@ -18,7 +18,6 @@ CREATE TABLE IF NOT EXISTS bank.kouza_master (
   branch_id VARCHAR(10) NOT NULL,
   account_number VARCHAR(20) NOT NULL,
   customer_id VARCHAR(20) NOT NULL REFERENCES bank.kokyaku_master(customer_id),
-  pin VARCHAR(10) NOT NULL,
   bank_code VARCHAR(10) NOT NULL,
   balance BIGINT NOT NULL CHECK (balance >= 0),
   UNIQUE (bank_code, branch_id, account_number)

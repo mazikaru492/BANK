@@ -7,8 +7,8 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 test('browser API uses the local proxy and includes session credentials', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  const source = html.slice(html.indexOf('const api = async'), html.indexOf('const applyAccount'));
+  const app = await readFile(new URL('../assets/bank-app.mjs', import.meta.url), 'utf8');
+  const source = app.slice(app.indexOf('const api = async'), app.indexOf('const applyAccount'));
   const calls = [];
   const api = vm.runInNewContext(source + '\napi;', {
     fetch: async (...args) => { calls.push(args); return { ok: true, json: async () => ({ ok: true }) }; }
@@ -59,6 +59,11 @@ test('local proxy forwards cookies, body, query and errors to Java without redir
   assert.equal(requests[0].headers.cookie, 'bank_session=previous');
   assert.equal(requests[0].headers.origin, base);
   assert.equal(requests[0].body, '{"pin":"1234"}');
+  const page = await fetch(base);
+  assert.match(page.headers.get('content-security-policy'), /script-src 'self';.*frame-ancestors 'none'/);
+  assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
+  assert.match((await fetch(base + '/assets/bank-app.mjs')).headers.get('content-type'), /^text\/javascript/);
+  assert.match((await fetch(base + '/assets/bank-app.css')).headers.get('content-type'), /^text\/css/);
   assert.equal((await fetch(base + '/api/bank?action=fail')).status, 401);
   assert.equal((await fetch(base + '/api/bank?action=redirect', { redirect: 'manual' })).status, 502);
   const count = requests.length;

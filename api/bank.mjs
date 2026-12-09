@@ -1,16 +1,9 @@
 import { databaseConfigured } from '../lib/db.mjs';
-import { isIP } from 'node:net';
-import { javaProxy } from '../lib/java-proxy.mjs';
+import { ProxyError, clientAddress, javaProxy, requestBody } from '../lib/java-proxy.mjs';
 import { BankError, register, login, logout, deleteAccount, sessionAccount, history, transact, withdrawalSettings, saveWithdrawalLimit, investment, tradeInvestment, stockInvestment, orderStock, cancelStockOrder, cardStatements, addCardEntry } from '../lib/bank.mjs';
 
 const cookieName = 'bank_session';
-export function clientAddress(req) {
-  // Vercel supplies this header from its edge proxy; local clients cannot opt in.
-  // https://vercel.com/docs/headers/request-headers#x-vercel-forwarded-for
-  const forwarded = process.env.VERCEL === '1' ? req.headers['x-vercel-forwarded-for'] : undefined;
-  if (typeof forwarded === 'string' && isIP(forwarded.trim())) return forwarded.trim();
-  return req.socket?.remoteAddress || 'unknown';
-}
+export { clientAddress };
 function sessionToken(req) {
   return (req.headers.cookie || '').split(';').map(value => value.trim()).find(value => value.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
 }
@@ -18,20 +11,7 @@ function setCookie(req, res, token, maxAge) {
   const secure = req.socket?.encrypted || req.headers['x-forwarded-proto'] === 'https';
   res.setHeader('Set-Cookie', `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
 }
-async function body(req) {
-  if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw new BankError(415, 'JSON形式で送信してください。');
-  if (req.body && typeof req.body === 'object') return req.body;
-  let content = '';
-  for await (const chunk of req) {
-    content += chunk;
-    if (Buffer.byteLength(content) > 16384) throw new BankError(413, 'リクエストが大きすぎます。');
-  }
-  try {
-    const value = JSON.parse(content);
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
-    return value;
-  } catch { throw new BankError(400, '送信内容が不正です。'); }
-}
+const body = async req => JSON.parse(await requestBody(req));
 function send(res, status, value) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -85,16 +65,16 @@ export default async function handler(req, res) {
     if (req.method === 'GET' && action === 'investment') return send(res, 200, await investment(account));
     if (req.method === 'GET' && action === 'stocks') return send(res, 200, await stockInvestment(account));
     if (req.method === 'POST' && action === 'stock-order') return send(res, 200, await orderStock(account, await body(req), address));
-    if (req.method === 'POST' && action === 'stock-cancel') return send(res, 200, await cancelStockOrder(account, await body(req)));
+    if (req.method === 'POST' && action === 'stock-cancel') return send(res, 200, await cancelStockOrder(account, await body(req), address));
     if (req.method === 'POST' && ['invest-buy', 'invest-sell'].includes(action)) return send(res, 200, await tradeInvestment(account, action, await body(req), address));
     if (req.method === 'GET' && action === 'statements') return send(res, 200, { entries: await cardStatements(account.id) });
-    if (req.method === 'POST' && action === 'card-entry') return send(res, 200, await addCardEntry(account.id, await body(req)));
+    if (req.method === 'POST' && action === 'card-entry') return send(res, 200, await addCardEntry(account.id, await body(req), address));
     if (req.method === 'POST' && ['balance', 'deposit', 'withdraw', 'transfer'].includes(action)) {
       return send(res, 200, await transact(account, action, await body(req), address));
     }
     throw new BankError(404, '操作が見つかりません。');
   } catch (error) {
-    if (error instanceof BankError) return send(res, error.status, { error: error.message });
+    if (error instanceof BankError || error instanceof ProxyError) return send(res, error.status, { error: error.message });
     console.error('Bank API error:', error.code || error.name);
     return send(res, 503, { error: 'データベースに接続できません。接続設定とデータベースの状態を確認してください。' });
   }

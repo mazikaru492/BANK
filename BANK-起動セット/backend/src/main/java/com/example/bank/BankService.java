@@ -46,7 +46,8 @@ final class BankService {
         }
     }
     private record PendingTransfer(String accountId, String id, String sourceBank, String sourceBranch,
-                                   String sourceAccount, String sourceName, Map<String,Object> destination, long amount) {}
+                                   String sourceAccount, String sourceName, Map<String,Object> destination,
+                                   long amount, String requestId, String fingerprint) {}
     private record Attempt(int count,long expires) {}
 
     BankService(BankStore store,Clock clock) {
@@ -225,7 +226,7 @@ final class BankService {
                 if("POST".equals(method)) { verify(account,input.get("pin"),client); Object limit=input.get("limit"); if(!input.containsKey("limit")) throw error(400,"上限額が必要です。"); account.put("withdrawalLimit",limit==null?null:integer(limit,0,"上限額")); }
                 return ok(map("settings",settings(account)));
             case "statements": return ok(map("entries",account.get("entries")));
-            case "card-entry": return cardEntry(account,input);
+            case "card-entry": return cardEntry(account,input,client);
             case "investment": case "invest-buy": case "invest-sell": return legacy(root,account,action,input,client);
             case "stocks": case "stock-order": case "stock-cancel": return stocks(root,account,action,input,client);
             default: throw error(404,"操作が見つかりません。");
@@ -271,7 +272,7 @@ final class BankService {
         String requestId = null, fingerprint = null;
         Map<String,Object> requests = null;
         boolean transfer = "transfer".equals(action), withdrawal = "withdraw".equals(action);
-        if (withdrawal || (transfer && input.containsKey("requestId"))) {
+        if (!transfer || input.containsKey("requestId")) {
             if (!(input.get("requestId") instanceof String id)
                     || !id.matches("[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")) {
                 throw error(400, "取引番号が不正です。画面を再読み込みしてください。");
@@ -299,10 +300,15 @@ final class BankService {
                 var pending = object(account.get("pendingTransfer"));
                 var saved = object(pending.get("destination"));
                 if (!saved.equals(map("bankCode",bank,"branchCode",branch,"accountNumber",no,"recipientName",name))
-                        || amount != number(pending.get("amount"))) {
+                        || amount != number(pending.get("amount"))
+                        || (pending.get("requestId") != null && !pending.get("requestId").equals(requestId))) {
                     throw error(409, PENDING_TRANSFER_MESSAGE);
                 }
                 if (externalTransfer == null) throw error(503,"練習用銀行に接続できません。");
+                if (requestId != null && pending.get("requestId") == null) {
+                    pending.put("requestId", requestId);
+                    pending.put("fingerprint", fingerprint);
+                }
                 return preparedExternal(account, pending);
             }
             for(Object value:accounts.values()) { Map<String,Object> a=object(value); if(bank.equals(a.get("bankCode"))&&branch.equals(a.get("branchCode"))&&no.equals(a.get("accountNumber"))) target=a; }
@@ -330,7 +336,8 @@ final class BankService {
             byte[] bytes = new byte[12];
             RANDOM.nextBytes(bytes);
             String id = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-            var pending = map("id", id, "destination", destination, "amount", amount);
+            var pending = map("id", id, "destination", destination, "amount", amount,
+                "requestId", requestId, "fingerprint", fingerprint);
             account.put("pendingTransfer", pending);
             return preparedExternal(account, pending);
         }
@@ -338,21 +345,22 @@ final class BankService {
         account.put("balance",after);
         String kind=deposit?"入金":"withdraw".equals(action)?"出金":"振込";
         Result result = transactionReceipt(account, kind, amount, before, destination);
-        if (requestId != null) {
-            if (requests == null) {
-                requests = new LinkedHashMap<>();
-                account.put("transactionRequests", requests);
-            }
-            requests.put(requestId, map("fingerprint", fingerprint, "receipt", result.data().get("receipt")));
-        }
+        saveReceipt(account, requestId, fingerprint, result);
         return result;
+    }
+
+    private void saveReceipt(Map<String,Object> account, String requestId, String fingerprint, Result result) {
+        if (requestId == null) return;
+        var requests = object(account.computeIfAbsent("transactionRequests", key -> new LinkedHashMap<>()));
+        requests.put(requestId, map("fingerprint", fingerprint, "receipt", result.data().get("receipt")));
     }
 
     private Result preparedExternal(Map<String,Object> account, Map<String,Object> pending) {
         return new Result(null, null, false, 202, new PendingTransfer((String)account.get("id"),
             (String)pending.get("id"), (String)account.get("bankCode"), (String)account.get("branchCode"),
             (String)account.get("accountNumber"), (String)account.get("nameKana"),
-            object(pending.get("destination")), number(pending.get("amount"))));
+            object(pending.get("destination")), number(pending.get("amount")),
+            (String)pending.get("requestId"), (String)pending.get("fingerprint")));
     }
 
     private Result sendExternal(PendingTransfer pending) {
@@ -381,7 +389,9 @@ final class BankService {
                 if (!credited) return null;
                 long before = number(account.get("balance"));
                 account.put("balance", add(before, -pending.amount()));
-                return transactionReceipt(account, "他行振込（練習）", pending.amount(), before, pending.destination());
+                Result result = transactionReceipt(account, "他行振込（練習）", pending.amount(), before, pending.destination());
+                saveReceipt(account, pending.requestId(), pending.fingerprint(), result);
+                return result;
             });
         } catch (UncheckedIOException e) {
             throw error(502, UNKNOWN_TRANSFER_MESSAGE);
@@ -398,13 +408,15 @@ final class BankService {
         Object limit=account.get("withdrawalLimit");
         return map("limit",limit,"used",used,"remaining",limit==null?null:Math.max(0,number(limit)-used),"date",date);
     }
-    private Result cardEntry(Map<String,Object> account,Map<String,Object> input) {
+    private Result cardEntry(Map<String,Object> account,Map<String,Object> input,String client) {
         String type=text(input.get("cardType"),30,"カード種類");
         if(!Set.of("virtual-card","physical-card").contains(type)) throw error(400,"カードの種類が不正です。");
         String merchant=text(input.get("merchant"),100,"利用先"),date=text(input.get("date"),10,"利用日");
         try { if(!LocalDate.parse(date).toString().equals(date)||date.compareTo("1900-01-01")<0||date.compareTo(today())>0) throw new IllegalArgumentException(); }
         catch(java.time.DateTimeException|IllegalArgumentException e) { throw error(400,"利用日を今日以前の正しい日付で入力してください。"); }
-        Map<String,Object> entry=map("id",random(16),"cardType",type,"date",date,"merchant",merchant,"amount",integer(input.get("amount"),1,"利用額"),"sample",false);
+        long amount=integer(input.get("amount"),1,"利用額");
+        verify(account,input.get("pin"),client);
+        Map<String,Object> entry=map("id",random(16),"cardType",type,"date",date,"merchant",merchant,"amount",amount,"sample",false);
         array(account.get("entries")).add(entry); return ok(map("entry",entry));
     }
     private Result legacy(Map<String,Object> root,Map<String,Object> account,String action,Map<String,Object> input,String client) {
@@ -431,7 +443,7 @@ final class BankService {
         return ok(map("account",publicAccount(account),"market",market,"holding",holding,"receipt",map("id",entry.get("id"),"kind",kind,"amount",amount,"before",before,"date",clock.instant().toString())));
     }
     private Result stocks(Map<String,Object> root,Map<String,Object> account,String action,Map<String,Object> input,String client) {
-        if("stock-order".equals(action)) verify(account,input.get("pin"),client);
+        if(!"stocks".equals(action)) verify(account,input.get("pin"),client);
         if(root.get("market")==null) root.put("market",StockEngine.createMarket(now()));
         Map<String,Object> market=StockEngine.advanceMarket(object(root.get("market")),now());
         try {

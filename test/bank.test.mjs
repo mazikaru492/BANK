@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import handler from '../api/bank.mjs';
 import { connectionOptions, closePool, getPool, sessionSchema, featureSchema, usesPostgres, postgresOptions, table } from '../lib/db.mjs';
 import { japanDate, addCardEntry } from '../lib/bank.mjs';
-import { migrateLegacyPins } from '../lib/pin-migration.mjs';
+import { dropLegacyPinColumn, hasLegacyPinColumn, migrateLegacyPins } from '../lib/pin-migration.mjs';
 import { companies, bookFor, feeFor, limitsFor, quantityForBudget, reservedCash } from '../assets/stocks.mjs';
 
 test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, { skip: !process.env.DB_HOST && !process.env.DATABASE_URL }, async t => {
@@ -34,6 +34,7 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
       await pool.query(schema.replace(/\bbank\b/g, database));
       created = true;
+      await pool.query(`ALTER TABLE ${table('kouza_master')} ADD COLUMN pin VARCHAR(10)`);
     } else {
     await pool.query(`CREATE TABLE kokyaku_master (customer_id VARCHAR(20) PRIMARY KEY, name VARCHAR(255) NOT NULL, name_kana VARCHAR(255) NOT NULL,
       gender VARCHAR(10) NOT NULL, phone_number VARCHAR(20) NOT NULL, postal_code VARCHAR(10) NOT NULL,
@@ -55,16 +56,22 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       await migration.rollback();
       throw error;
     } finally { migration.release(); }
+    await dropLegacyPinColumn(pool);
+    assert.equal(await hasLegacyPinColumn(pool), false);
+    assert.equal(await migrateLegacyPins(pool), 0);
+    await dropLegacyPinColumn(pool);
+    process.env.VERCEL = '1';
     server = createServer(handler);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     let cookie = '';
     let withdrawalClient = false;
     async function request(action, input, extraHeaders = {}) {
-      if (['withdraw', 'transfer'].includes(action)) input = { requestId: randomUUID(), ...input };
+      if (['deposit', 'withdraw', 'transfer'].includes(action)) input = { requestId: randomUUID(), ...input };
       const response = await fetch(base + '/api/bank?action=' + action, {
         method: input === undefined ? 'GET' : 'POST',
-        headers: { Origin: base, Cookie: cookie, 'Content-Type': 'application/json', ...(withdrawalClient ? { 'x-vercel-forwarded-for': '192.0.2.43' } : {}), ...extraHeaders },
+        headers: { Origin: base, Cookie: cookie, 'Content-Type': 'application/json',
+          'x-vercel-forwarded-for': withdrawalClient ? '192.0.2.43' : '192.0.2.42', ...extraHeaders },
         body: input === undefined ? undefined : JSON.stringify(input)
       });
       return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie') };
@@ -91,8 +98,8 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.equal((await request('session')).data.account.id, 'account-a');
       assert.equal((await request('balance', { pin: credentials.pin })).data.receipt.amount, 500);
       assert.equal((await request('balance', { pin: '0000' })).status, 401);
-      const [[stored]] = await pool.execute(`SELECT pin FROM ${table('kouza_master')} WHERE account_id=?`, ['account-a']);
-      assert.equal(stored.pin, 'WEB');
+      const [[stored]] = await pool.execute(`SELECT pin_hash FROM ${table('bank_registered_accounts')} WHERE account_id=?`, ['account-a']);
+      assert.match(stored.pin_hash, /^scrypt\$/);
     });
     await t.test('invalid amounts do not change balances', async () => {
       for (const amount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '100']) {
@@ -101,10 +108,13 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.deepEqual(await balances(), [500, 300]);
     });
     await t.test('deposits, concurrent updates, and withdrawals persist', async () => {
-      const deposit = await request('deposit', { amount: 100 });
+      const input = { amount: 100, requestId: randomUUID() };
+      const deposit = await request('deposit', input);
       assert.equal(deposit.data.account.balance, 600);
       assert.equal(deposit.data.receipt.before, 500);
       assert.match(deposit.data.receipt.id, /^\d{13}[a-f0-9]{7}$/);
+      assert.deepEqual((await request('deposit', input)).data.receipt, deposit.data.receipt);
+      assert.equal((await request('deposit', { ...input, amount: 101 })).status, 409);
       const updates = await Promise.all([1, 1, 1].map(amount => request('deposit', { amount })));
       updates.forEach(result => assert.equal(result.status, 200));
       assert.deepEqual(await balances(), [603, 300]);
@@ -204,11 +214,12 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.equal((await request('invest-buy', trade)).status, 409);
     });
     await t.test('card entries validate dates and amounts, persist and keep the balance unchanged', async () => {
-      const entry = { cardType: 'virtual-card', date: japanDate(), merchant: 'まなび書店', amount: 1500 };
+      const entry = { cardType: 'virtual-card', date: japanDate(), merchant: 'まなび書店', amount: 1500, pin: credentials.pin };
       assert.deepEqual((await request('statements')).data.entries, []);
       for (const change of [{ date: '2026-02-30' }, { date: '9999-01-01' }, { merchant: '' }, { cardType: 'other' }, { amount: -1 }, { amount: 1.5 }]) {
         assert.equal((await request('card-entry', { ...entry, ...change })).status, 400);
       }
+      assert.equal((await request('card-entry', { ...entry, pin: '0000' }, { 'x-vercel-forwarded-for': '192.0.2.44' })).status, 401);
       assert.equal((await request('card-entry', entry)).status, 200);
       const rows = (await request('statements')).data.entries;
       assert.equal(rows.length, 1); assert.equal(rows[0].merchant, entry.merchant); assert.equal(rows[0].sample, false);
@@ -240,8 +251,10 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.equal(pending.data.order.status, 'open'); assert.equal(pending.data.account.balance, bought.data.account.balance);
       const heldCash = reservedCash(pending.data.portfolio);
       assert.equal((await request('withdraw', { amount: pending.data.account.balance - heldCash + 1, pin: credentials.pin })).status, 409);
-      const cancelled = await request('stock-cancel', { id: pending.data.order.id }); assert.equal(cancelled.status, 200); assert.equal(reservedCash(cancelled.data.portfolio), 0);
-      assert.equal((await request('stock-cancel', { id: pending.data.order.id })).status, 409);
+      const cancellation = { id: pending.data.order.id, pin: credentials.pin };
+      assert.equal((await request('stock-cancel', { ...cancellation, pin: '0000' }, { 'x-vercel-forwarded-for': '192.0.2.44' })).status, 401);
+      const cancelled = await request('stock-cancel', cancellation); assert.equal(cancelled.status, 200); assert.equal(reservedCash(cancelled.data.portfolio), 0);
+      assert.equal((await request('stock-cancel', cancellation)).status, 409);
       const sellPrice = bookFor(snapshot.market.quotes['7203']).bid;
       const sales = await Promise.all([1, 2].map(() => request('stock-order', { ...buy, side: 'sell', quantity: 2, expectedPrice: sellPrice })));
       assert.deepEqual(sales.map(s => s.status).sort(), [200, 409]);
@@ -330,8 +343,8 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.match(result.cookie, /HttpOnly; SameSite=Strict/);
       cookie = result.cookie.split(';')[0];
       assert.deepEqual((await request('session')).data.account, registered);
-      const [[stored]] = await pool.execute(`SELECT a.pin, r.pin_hash FROM ${table('kouza_master')} a JOIN ${table('bank_registered_accounts')} r ON r.account_id=a.account_id WHERE a.account_id=?`, [registered.id]);
-      assert.equal(stored.pin, 'WEB'); assert.match(stored.pin_hash, /^scrypt\$[a-f0-9]{32}\$[a-f0-9]{64}$/);
+      const [[stored]] = await pool.execute(`SELECT pin_hash FROM ${table('bank_registered_accounts')} WHERE account_id=?`, [registered.id]);
+      assert.match(stored.pin_hash, /^scrypt\$[a-f0-9]{32}\$[a-f0-9]{64}$/);
       assert.notEqual(stored.pin_hash, signup.pin);
       assert.deepEqual((await request('history')).data.history, []);
       assert.deepEqual((await request('statements')).data.entries, []);
@@ -394,7 +407,7 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.equal((await request('login', credentials)).status, 200);
     });
     const registeredLogin = () => request('login', { bankCode: registered.bankCode, branchCode: registered.branchCode, accountNumber: registered.accountNumber, pin: signup.pin });
-    process.env.VERCEL = '1'; withdrawalClient = true;
+    withdrawalClient = true;
     await t.test('withdrawal rejects anonymous requests, cross-origin requests, missing consent and wrong PINs', async () => {
       cookie = '';
       assert.equal((await request('delete-account', { pin: signup.pin, confirmed: true })).status, 401);
@@ -415,7 +428,7 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
     });
     await t.test('withdrawal removes a funded account, its holdings, entries and all sessions while preserving other accounts', async () => {
       const [[owner]] = await pool.execute(`SELECT customer_id FROM ${table('kouza_master')} WHERE account_id=?`, [registered.id]);
-      await request('card-entry', { cardType: 'virtual-card', date: japanDate(), merchant: '退会テスト', amount: 100 });
+      assert.equal((await request('card-entry', { cardType: 'virtual-card', date: japanDate(), merchant: '退会テスト', amount: 100, pin: signup.pin })).status, 200);
       const firstCookie = cookie;
       cookie = (await registeredLogin()).cookie.split(';')[0];
       const result = await request('delete-account', { pin: signup.pin, confirmed: true, accountId: 'account-b' });

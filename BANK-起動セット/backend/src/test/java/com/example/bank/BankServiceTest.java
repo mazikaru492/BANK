@@ -23,7 +23,7 @@ public class BankServiceTest {
         catch(BankException e) { check(e.status == status,"status " + e.status + ":" + e.getMessage()); }
     }
     private static BankService.Result call(BankService service,String method,String action,Map<String,Object> input,String token) {
-        if (("withdraw".equals(action) || "transfer".equals(action)) && !input.containsKey("requestId")) {
+        if (java.util.Set.of("deposit","withdraw","transfer").contains(action) && !input.containsKey("requestId")) {
             input = new java.util.LinkedHashMap<>(input);
             input.put("requestId", java.util.UUID.randomUUID().toString());
         }
@@ -48,7 +48,10 @@ public class BankServiceTest {
             var bReg = call(service,"POST","register",map("name","山田 花子","nameKana","ヤマダ ハナコ","pin","5678","pinConfirmation","5678"),null);
             String bToken = bReg.token(); var b=Json.object(bReg.data().get("account"));
             fails(401,()->call(service,"POST","login",map("bankCode",a.get("bankCode"),"branchCode",a.get("branchCode"),"accountNumber",a.get("accountNumber"),"pin","0000"),null));
-            call(service,"POST","deposit",map("amount",10000L),aToken);
+            var deposit=map("amount",10000L,"requestId",java.util.UUID.randomUUID().toString());
+            var depositReceipt=call(service,"POST","deposit",deposit,aToken).data().get("receipt");
+            check(depositReceipt.equals(call(service,"POST","deposit",deposit,aToken).data().get("receipt")),"deposit retry uses its original receipt");
+            fails(409,()->call(service,"POST","deposit",map("amount",10001L,"requestId",deposit.get("requestId")),aToken));
             fails(400,()->call(service,"POST","deposit",map("amount",1.5),aToken));
             fails(400,()->call(service,"POST","deposit",map("amount","50"),aToken));
             fails(401,()->call(service,"POST","withdraw",map("amount",1L,"pin","0000"),aToken));
@@ -83,7 +86,7 @@ public class BankServiceTest {
             BankService unavailableBank = new BankService(store,clock,receivingBank);
             String stateBeforeExternal = Files.readString(directory.resolve("state.json"));
             var external = map("bankCode","0001","branchCode","001","accountNumber","1234567",
-                "recipientName","ヤマダ タロウ","amount",100L,"pin","1234");
+                "recipientName","ヤマダ タロウ","amount",100L,"pin","1234","requestId",java.util.UUID.randomUUID().toString());
             fails(502,()->call(unavailableBank,"POST","transfer",external,aToken));
             check(balance(unavailableBank,aToken)==6000,"no debit without an external acknowledgement");
             fails(409,()->call(unavailableBank,"POST","withdraw",map("amount",100L,"pin","1234"),aToken));
@@ -96,7 +99,10 @@ public class BankServiceTest {
             check(stateBeforeExternal.equals(Files.readString(directory.resolve("state.json"))),
                 "no saved ledger changes after definitive rejection");
             fails(400,()->call(service,"POST","card-entry",map("cardType","virtual-card","date","2026-02-30","merchant","書店","amount",100L),aToken));
-            call(service,"POST","card-entry",map("cardType","virtual-card","date","2026-11-11","merchant","書店","amount",100L),aToken);
+            var cardEntry=map("cardType","virtual-card","date","2026-11-11","merchant","書店","amount",100L,"pin","0000");
+            fails(401,()->call(service,"POST","card-entry",cardEntry,aToken));
+            cardEntry.put("pin","1234");
+            call(service,"POST","card-entry",cardEntry,aToken);
             check(Json.array(call(service,"GET","statements",map(),aToken).data().get("entries")).size()==1,"entry stored");
             check(Json.array(call(service,"GET","statements",map(),bToken).data().get("entries")).isEmpty(),"entry isolation");
             check(balance(service,aToken)==6000,"card records do not deduct balance");

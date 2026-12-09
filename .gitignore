@@ -9,5 +9,9 @@
 /.local-login.txt
 /.artifacts/
 /BANK-起動セット/backend/.deps/
-/BANK-起動セット/backend/data/zengin/
+/BANK-起動セット/backend/data/
+/*.xlsx
+*.p12
+*.pfx
+*.key
 /*ログイン情報*.txt

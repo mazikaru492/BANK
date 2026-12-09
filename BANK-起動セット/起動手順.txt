@@ -25,7 +25,7 @@ PowerShellで起動する場合（このフォルダーを開いて別々のタ�
 
 別PCで使う場合：
 PC Aでbackend、PC Bでfrontendを起動。
-PC B側のPowerShellで、frontend起動前に `$env:BANK_BACKEND_URL = "http://PC AのIPアドレス:8080"` を指定。
+backend/README.mdの別PC向けの手順に沿ってTLSとサービス間認証を設定し、PC BのBANK_BACKEND_URLにPC AのHTTPS URLを指定。
 PC Bのブラウザーで http://localhost:8000 を開く。
 PC BからPC Aの8080番ポートへ接続できるネットワーク設定が必要。
 

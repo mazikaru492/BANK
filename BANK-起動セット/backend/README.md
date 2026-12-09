@@ -41,11 +41,15 @@ java -cp .build BankStartup
 フロントエンド側のリポジトリで次を実行し、ブラウザで http://localhost:8000 を開きます。
 
 ```powershell
-$env:BANK_BACKEND_URL = "http://172.22.80.175:8080"
+$env:BANK_BACKEND_URL = "https://bank-api.example.test:8080"
 npm start
 ```
 
 ブラウザ → PC Bの `/api/bank` → PC AのJava APIの順に通信します。Node.jsはPC Bのファイル配信とAPI転送だけに使います。ブラウザのCookieは同じOriginで扱い、Java側が認証・取引・保存を担当します。
+
+同じPCでは既定の `http://127.0.0.1:8080` を利用できます。別PCでは、PC AのLANアドレスを `BANK_BIND_ADDRESS` に指定し、そのアドレスまたは名前をSANに含む証明書を用意します。PC AのWindowsファイアウォールで、Java APIのポートはPC BのIPからだけ接続を許可してください。
+
+PC Aにキーストアとパスワードを設定し、PC A・PC Bに同じ `BANK_JAVA_SERVICE_TOKEN` を設定します。PC Bの `BANK_BACKEND_URL` は証明書の名前に合うHTTPS URLに変更してください。社内CAなどの証明書を使う場合は、Node.js起動前にPC Bの `NODE_EXTRA_CA_CERTS` をCAのPEMに設定します。Vercel経由の場合はPC Bの `.env.gateway.local` にもJavaのURLとサービス用トークンを設定し、中継プロセスにCA設定を引き継ぎます。公開中継用の `BANK_GATEWAY_TOKEN` には別の値を使用します。
 
 初回は未ログインです。画面の「新規登録」から作成してください。銀行コード`0000`、支店コード`001`、ランダムな7桁の口座番号を発行し、残高0円で開始します。登録時に自動ログインします。既定の口座・暗証番号・実データの取り込みはありません。
 
@@ -53,7 +57,11 @@ npm start
 
 | 変数 | 初期値・意味 |
 |---|---|
-| BANK_PORT | `8080`。`0.0.0.0`で待受 |
+| BANK_PORT | `8080` |
+| BANK_BIND_ADDRESS | 既定は `127.0.0.1`。別PCから接続する場合はPC Aの専用LANアドレス |
+| BANK_TLS_KEYSTORE | PKCS#12キーストアのパス。LAN受け付け時に必須 |
+| BANK_TLS_PASSWORD | キーストアと秘密鍵のパスワード |
+| BANK_JAVA_SERVICE_TOKEN | JavaとPC Bで共有する256ビット以上のBase64URL値。LAN受け付け時に必須 |
 | BANK_ALLOWED_ORIGINS | `http://localhost:8000`。PC Bのブラウザで開くOriginをカンマ区切りで指定。末尾`/`、`*`、`null`は禁止 |
 | BANK_DATA_DIR | `data`。作業ディレクトリからの相対パス、または絶対パス |
 | BANK_ZENGIN_BANK_INFO | 省略可。練習用の `bankinfo.txt` を別の場所から読む場合に指定 |
@@ -85,7 +93,7 @@ npm start
 
 - PINはランダムsalt付きPBKDF2-HMAC-SHA256、600,000反復で保存します。平文PINは保存しません。参考: [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。
 - セッションはランダム256bit、8時間有効。保存するのはトークンのSHA-256ハッシュです。CookieはHttpOnly・SameSite=Strict・Path=/、Domainなし。ログアウト・退会で無効化し、同一口座の同時セッションは20件までです。
-- 誤PINは口座単位10回/15分、接続元全体100回/15分で制限します。登録は接続元ごと5回/15分。Javaから見える接続元は通常PC Bです。転送ヘッダーは信用しません。試行制限はメモリ上で、Java再起動によりリセットされます。
+- 誤PINは口座単位10回/15分、接続元IPごと100回/15分で制限します。登録は接続元IPごと5回/15分。サービス間認証が成功した場合は中継が渡したIPを使います。制限はメモリ上で管理し、Java再起動でリセットされます。
 - 金額は整数円、最大`9,007,199,254,740,991`。残高・取引・日次出金累計など、画面に返す値の上限を超える操作は保存前に拒否します。日次上限は東京の午前0時に切り替わります。
 - `BANK_DATA_DIR/state.json`に口座・セッション・履歴・注文・市場を保存します。同じ保存先での同時起動は排他ロックで拒否します。
 - JSONは口座ごとに改行・字下げして保存します。登録するたびに全口座を保持した状態で再保存し、ファイル末尾へ別のJSONを追記する方式ではありません。以前の1行形式も読み込め、次の保存から整形されます。編集ソフトで開いたままの場合は、最新のファイルを再読み込みしてください。

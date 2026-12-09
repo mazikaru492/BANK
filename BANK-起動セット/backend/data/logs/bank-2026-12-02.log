@@ -1,3 +1,0 @@
-{"time":"2026-12-02T14:28:48.912633700+09:00","event":"server_started","port":8080}
-{"time":"2026-12-02T14:48:47.019085100+09:00","event":"api_request","requestId":"ae8646f2-330b-4c53-ac19-07ec7a8d3366","method":"GET","action":"session","status":200,"outcome":"success","reason":"ok","peer":"0:0:0:0:0:0:0:1","durationMs":114}
-{"time":"2026-12-02T14:48:47.112071600+09:00","event":"api_request","requestId":"2f6e9ccf-2869-4cba-a401-cd24164d5946","method":"GET","action":"session","status":200,"outcome":"success","reason":"ok","peer":"127.0.0.1","durationMs":1}

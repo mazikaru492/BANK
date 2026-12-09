@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { javaProxy } from '../lib/java-proxy.mjs';
+import { javaProxy, requestBody } from '../lib/java-proxy.mjs';
 import { createGateway } from '../scripts/gateway.mjs';
 
 const token='a'.repeat(64);
@@ -13,22 +13,34 @@ async function listen(server,t) {
 }
 test('gateway denies public callers and forwards only authorized API requests',async t=>{
   const seen=[];
+  const serviceToken='b'.repeat(64);
   const java=await listen(createServer(async(req,res)=>{
     let body='';for await(const chunk of req)body+=chunk;
     seen.push({headers:req.headers,url:req.url,body});
     res.writeHead(200,{'Content-Type':'application/json','Set-Cookie':'bank_session=fixture; HttpOnly; SameSite=Strict; Path=/'});
     res.end('{"account":null,"mode":"database"}');
   }),t);
-  const gateway=await listen(createGateway({token,backendUrl:java,javaOrigin:'http://localhost:8000'}),t);
+  assert.throws(()=>createGateway({token,backendUrl:'http://192.0.2.1:8080',javaOrigin:'http://localhost:8000',serviceToken}));
+  const gateway=await listen(createGateway({token,backendUrl:java,javaOrigin:'http://localhost:8000',serviceToken}),t);
   assert.equal((await fetch(gateway+'/api/bank?action=session')).status,401);
   assert.equal((await fetch(gateway+'/api/bank?action=session',{headers:{'x-bank-gateway-token':'wrong'}})).status,401);
-  const result=await fetch(gateway+'/api/bank?action=login',{method:'POST',headers:{'x-bank-gateway-token':token,Origin:'https://bank-nu-eight.vercel.app','Content-Type':'application/json',Cookie:'bank_session=old'},body:'{"pin":"1234"}'});
+  const result=await fetch(gateway+'/api/bank?action=login',{method:'POST',headers:{'x-bank-gateway-token':token,'x-bank-service-token':'spoofed','x-bank-client-address':'192.0.2.10',Origin:'https://bank-nu-eight.vercel.app','Content-Type':'application/json',Cookie:'bank_session=old'},body:'{"pin":"1234"}'});
   assert.equal(result.status,200);assert.equal(seen.length,1);
   assert.equal(seen[0].headers.origin,'http://localhost:8000');
   assert.equal(seen[0].headers.cookie,'bank_session=old');
   assert.equal(seen[0].headers['x-bank-gateway-token'],undefined);
+  assert.equal(seen[0].headers['x-bank-service-token'],serviceToken);
+  assert.equal(seen[0].headers['x-bank-client-address'],'192.0.2.10');
   assert.equal(seen[0].body,'{"pin":"1234"}');
   assert.equal((await fetch(gateway+'/other',{headers:{'x-bank-gateway-token':token}})).status,404);
+});
+
+test('parsed JSON follows the same size and shape limits as a request stream', async () => {
+  const req = { method: 'POST', headers: { 'content-type': 'application/json' } };
+  await assert.rejects(requestBody({ ...req, body: [] }), { status: 400 });
+  await assert.rejects(requestBody({ ...req, body: { text: 'あ'.repeat(6000) } }), { status: 413 });
+  await assert.rejects(requestBody({ ...req, headers: { ...req.headers, 'content-length': '16385' }, body: {} }), { status: 413 });
+  assert.deepEqual(JSON.parse(await requestBody({ ...req, body: { amount: 10 } })), { amount: 10 });
 });
 
 test('Vercel proxy enforces origin, forwards cookie, makes browser cookie Secure and bounds input',async t=>{

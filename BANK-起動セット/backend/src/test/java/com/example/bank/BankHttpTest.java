@@ -41,7 +41,7 @@ public class BankHttpTest {
                 String header=registration.headers().firstValue("Set-Cookie").orElseThrow();
                 check(header.contains("HttpOnly")&&header.contains("SameSite=Strict")&&header.contains("Max-Age=28800")&&!header.contains("Domain="),"session cookie");
                 String cookie=header.split(";",2)[0];
-                check(send(client,base,"POST","?action=deposit","{\"amount\":5000}",cookie,ORIGIN,"application/json").statusCode()==200,"deposit");
+                check(send(client,base,"POST","?action=deposit","{\"amount\":5000,\"requestId\":\""+java.util.UUID.randomUUID()+"\"}",cookie,ORIGIN,"application/json").statusCode()==200,"deposit");
                 var logged=send(client,base,"GET","?action=session",null,cookie,null,null);
                 check(((Number)Json.object(Json.object(Json.parse(logged.body())).get("account")).get("balance")).longValue()==5000,"session balance");
                 String withdrawal = "{\"amount\":2000,\"pin\":\"1234\",\"requestId\":\"9a1f40c3-f782-40a1-bceb-4c464cd2543e\"}";
