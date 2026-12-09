@@ -26,7 +26,7 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 
 public class SimpleBankSystem extends JFrame {
-    private static final String BANK_CODE = "003";
+    private static final String BANK_CODE = "0401";
     private static final String BRANCH_CODE = "024";
     private static final String ACCOUNT_NUMBER = "1017256";
     private static final String PIN = "9314";

@@ -175,7 +175,7 @@ final class BankService {
             for(Object row:accounts.values()) used.add((String)object(row).get("accountNumber"));
             if(used.size()>=9000000) throw error(503,"口座番号を発行できません。");
             do { accountNumber=Integer.toString(1000000+RANDOM.nextInt(9000000)); } while(used.contains(accountNumber));
-            Map<String,Object> account=map("id",random(16),"bankCode","0000","branchCode","001","accountNumber",accountNumber,"name",name,"nameKana",kana,
+            Map<String,Object> account=map("id",random(16),"bankCode","0401","branchCode","001","accountNumber",accountNumber,"name",name,"nameKana",kana,
                 "balance",0L,"pinHash",hashPin(value),"withdrawalLimit",null,"history",new ArrayList<>(),"entries",new ArrayList<>(),"portfolio",StockEngine.emptyPortfolio(),"legacy",map("quantity",0L,"cost",0L));
             accounts.put((String)account.get("id"),account);
             if(token!=null) sessions.remove(digest(token));

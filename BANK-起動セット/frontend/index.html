@@ -53,7 +53,7 @@
       <form id="login-form" method="post" aria-labelledby="login-title">
         <div class="field" id="login-demo-account-field" hidden><label for="login-demo-account">ログインするデモ口座</label><select id="login-demo-account"><option value="legacy">既存のデモ口座</option></select></div>
         <div id="login-account-fields" hidden>
-          <div class="field"><label for="login-bank">銀行コード</label><input id="login-bank" name="bankCode" type="text" inputmode="numeric" maxlength="4" value="0158" placeholder="4桁の銀行コード" autocomplete="off"></div>
+          <div class="field"><label for="login-bank">銀行コード</label><input id="login-bank" name="bankCode" type="text" inputmode="numeric" maxlength="4" value="0401" placeholder="4桁の銀行コード" autocomplete="off"></div>
           <div class="field"><label for="login-branch">支店コード</label><input id="login-branch" name="branchCode" type="text" inputmode="numeric" maxlength="3" placeholder="3桁の支店コード" autocomplete="off"></div>
           <div class="field"><label for="login-account">口座番号</label><input id="login-account" name="accountNumber" type="text" inputmode="numeric" maxlength="7" placeholder="7桁の口座番号" autocomplete="username"></div>
         </div>
@@ -221,7 +221,7 @@
         <form class="form" id="transfer-form" method="post" aria-labelledby="transfer-title">
           <div class="field">
             <label for="transfer-bank">振込先銀行コード</label>
-            <input id="transfer-bank" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="例：0000" aria-describedby="transfer-bank-help" required>
+            <input id="transfer-bank" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="例：0401" aria-describedby="transfer-bank-help" required>
             <p class="field-help" id="transfer-bank-help">半角数字4桁で入力してください。</p>
           </div>
           <div class="field">

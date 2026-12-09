@@ -71,7 +71,7 @@ function readRegistry(storage) {
   for (const account of value.accounts) {
     if (!account || Array.isArray(account) || Object.keys(account).some(key => !fields.includes(key)) ||
       typeof account.accountNumber !== 'string' || !/^[0-9]{7}$/.test(account.accountNumber) || account.id !== `demo-${account.accountNumber}` ||
-      account.bankCode !== '0000' || account.branchCode !== '001' || account.balance !== 0 ||
+      !['0000', '0401'].includes(account.bankCode) || account.branchCode !== '001' || account.balance !== 0 ||
       typeof account.name !== 'string' || typeof account.nameKana !== 'string' ||
       typeof account.pinSalt !== 'string' || !/^[0-9a-f]{32}$/.test(account.pinSalt) ||
       typeof account.pinHash !== 'string' || !/^[0-9a-f]{64}$/.test(account.pinHash) ||
@@ -128,7 +128,7 @@ export async function registerDemoAccount(input, initialState, options = {}) {
       const accountNumber = String(1_000_000 + random % 9_000_000);
       const id = `demo-${accountNumber}`;
       if (!registry.accounts.some(item => item.accountNumber === accountNumber) && readItem(storage, demoStorageKey(id)) === null) {
-        account = { id, bankCode: '0000', branchCode: '001', accountNumber, name, nameKana, balance: 0, pinSalt: toHex(salt), pinHash: toHex(hash), pinIterations: PIN_ITERATIONS };
+        account = { id, bankCode: '0401', branchCode: '001', accountNumber, name, nameKana, balance: 0, pinSalt: toHex(salt), pinHash: toHex(hash), pinIterations: PIN_ITERATIONS };
         break;
       }
     }

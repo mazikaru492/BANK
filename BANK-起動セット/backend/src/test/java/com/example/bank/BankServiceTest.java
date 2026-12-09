@@ -41,6 +41,7 @@ public class BankServiceTest {
             String aToken = registration.token();
             var a = Json.object(registration.data().get("account"));
             aId = (String)a.get("id");
+            check("0401".equals(a.get("bankCode")), "registered bank code is 0401");
             check(((Number)a.get("balance")).longValue()==0,"zero initial balance");
             check(!Json.stringify(registration.data()).contains("pinHash"),"credentials not exposed");
             check(!Files.readString(directory.resolve("state.json")).contains(aToken),"token not stored raw");

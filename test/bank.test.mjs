@@ -337,7 +337,7 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.equal(result.status, 201);
       registered = result.data.account;
       assert.equal(registered.name, '新規 太郎'); assert.equal(registered.nameKana, 'シンキ タロウ');
-      assert.equal(registered.balance, 0); assert.equal(registered.bankCode, '0000'); assert.equal(registered.branchCode, '001');
+      assert.equal(registered.balance, 0); assert.equal(registered.bankCode, '0401'); assert.equal(registered.branchCode, '001');
       assert.match(registered.accountNumber, /^\d{7}$/); assert.match(registered.id, /^[a-f0-9]{20}$/);
       assert.ok(!('pin' in registered)); assert.ok(!('pinHash' in registered)); assert.ok(!('token' in result.data));
       assert.match(result.cookie, /HttpOnly; SameSite=Strict/);
