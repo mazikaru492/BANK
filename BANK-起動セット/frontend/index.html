@@ -233,15 +233,11 @@
             <input id="transfer-account" type="text" inputmode="numeric" maxlength="7" pattern="[0-9]{7}" placeholder="例：1234567" required>
           </div>
           <div class="field">
-            <label for="transfer-name">振込先名義</label>
-            <input id="transfer-name" type="text" maxlength="40" pattern=".*\S.*" placeholder="例：ヤマダ タロウ" required>
-          </div>
-          <div class="field">
             <label for="transfer-amount">振込金額（1円以上の整数）</label>
             <input id="transfer-amount" type="number" min="1" max="9007199254740991" step="1" inputmode="numeric" placeholder="例：30000" required>
           </div>
           <div class="field">
-            <label for="transfer-pin">暗証番号（半角数字4桁）</label>
+            <label for="transfer-pin">ご自身の暗証番号（半角数字4桁）</label>
             <input id="transfer-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="4" pattern="[0-9]{4}" required>
           </div>
           <button class="primary-button" type="submit">振込を実行する</button>

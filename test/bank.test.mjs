@@ -126,7 +126,7 @@ test(`${usesPostgres() ? 'PostgreSQL' : 'MySQL'} account and transaction flow`, 
       assert.deepEqual(withdrawals[1].data.receipt, withdrawals[0].data.receipt);
       assert.equal((await request('withdraw', { amount: 1000, pin: credentials.pin })).status, 409);
     });
-    const transfer = { bankCode: '0158', branchCode: '999', accountNumber: '9999999', recipientName: 'テスト ハナコ', amount: 20, pin: credentials.pin };
+    const transfer = { bankCode: '0158', branchCode: '999', accountNumber: '9999999', amount: 20, pin: credentials.pin };
     await t.test('transfers validate the destination and update both accounts', async () => {
       assert.equal((await request('transfer', { ...transfer, recipientName: '別人' })).status, 400);
       assert.equal((await request('transfer', { ...transfer, accountNumber: '0000000' })).status, 404);

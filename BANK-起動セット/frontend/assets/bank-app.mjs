@@ -81,8 +81,8 @@
         if (destination) {
           rows.push(["振込先銀行コード", destination.bankCode],
             ["振込先支店コード", destination.branchCode],
-            ["振込先口座番号", destination.accountNumber],
-            ["振込先名義", destination.recipientName]);
+            ["振込先口座番号", destination.accountNumber]);
+          if (destination.recipientName) rows.push(["振込先名義", destination.recipientName]);
         }
         if (kind !== "残高照会") rows.push(["取引前残高", formatYen(before)]);
         rows.push(["取引後残高", formatYen(balance)]);
@@ -121,7 +121,7 @@
         const details = [account.id, kind, input.amount];
         if (kind === "transfer") {
           details.push(input.bankCode, input.branchCode, input.accountNumber,
-            input.recipientName.normalize("NFKC").replace(/\s/gu, ""));
+            (input.recipientName ?? "").normalize("NFKC").replace(/\s/gu, ""));
         }
         // Save only a fingerprint and request ID in the browser, never the PIN.
         const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(details)));
@@ -1156,10 +1156,9 @@
         const bankCode = document.querySelector("#transfer-bank").value.trim();
         const branchCode = document.querySelector("#transfer-branch").value.trim();
         const accountNumber = document.querySelector("#transfer-account").value.trim();
-        const recipientName = document.querySelector("#transfer-name").value.trim();
         const amount = Number(document.querySelector("#transfer-amount").value);
         const pin = document.querySelector("#transfer-pin").value;
-        if (databaseMode) return performTransaction("transfer", { bankCode, branchCode, accountNumber, recipientName, amount, pin }, event.target);
+        if (databaseMode) return performTransaction("transfer", { bankCode, branchCode, accountNumber, amount, pin }, event.target);
         const notice = document.querySelector("#transfer-notice");
 
         if (pin !== PIN) {
@@ -1176,8 +1175,8 @@
         if (!commitDemo({ balance: balance - amount }, notice)) return;
         document.querySelector("#balance-value").textContent = formatYen(balance);
         showNotice(notice,
-          `${recipientName} 様へ ${formatYen(amount)}振り込みました。現在の残高: ${formatYen(balance)}`, "success");
-        showReceipt("振込", amount, before, { bankCode, branchCode, accountNumber, recipientName });
+          `${bankCode} / ${branchCode} / ${accountNumber} へ ${formatYen(amount)}振り込みました。現在の残高: ${formatYen(balance)}`, "success");
+        showReceipt("振込", amount, before, { bankCode, branchCode, accountNumber });
         event.target.reset();
       });
 

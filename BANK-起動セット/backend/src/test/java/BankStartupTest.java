@@ -54,7 +54,7 @@ public final class BankStartupTest {
         String id = account.equals("0012345") ? "0123456789abcdef" : "0123456789abcdeX";
         System.arraycopy(id.getBytes(StandardCharsets.US_ASCII), 0, header, 103, 16);
         packet.writeBytes(header);
-        packet.writeBytes(Message.createBodyData(123L, "ﾃｽﾄ", 1, "ﾐｽﾞﾎ", "001", "", account, "0000"));
+        packet.writeBytes(Message.createBodyData(123L, "", 1, "ﾐｽﾞﾎ", "001", "", account, "0000"));
         packet.writeBytes(Message.createTrailerData(1, 123L));
         packet.writeBytes(Message.createEndData());
         InetAddress localhost = InetAddress.getLoopbackAddress();

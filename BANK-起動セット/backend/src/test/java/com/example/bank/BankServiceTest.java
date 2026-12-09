@@ -62,7 +62,7 @@ public class BankServiceTest {
             check(firstWithdrawal.data().get("receipt").equals(call(service,"POST","withdraw",withdrawal,aToken).data().get("receipt")),
                 "a withdrawal retry returns the original receipt");
             fails(409,()->call(service,"POST","withdraw",map("amount",1500L,"pin","1234"),aToken));
-            var transfer=map("amount",3000L,"pin","1234","bankCode",b.get("bankCode"),"branchCode",b.get("branchCode"),"accountNumber",b.get("accountNumber"),"recipientName",b.get("name"));
+            var transfer=map("amount",3000L,"pin","1234","bankCode",b.get("bankCode"),"branchCode",b.get("branchCode"),"accountNumber",b.get("accountNumber"));
             transfer.put("requestId","0981f276-dcb5-47cc-830a-06c21067e952");
             var firstTransfer = call(service,"POST","transfer",transfer,aToken);
             check(firstTransfer.data().get("receipt").equals(call(service,"POST","transfer",transfer,aToken).data().get("receipt")),
@@ -79,6 +79,7 @@ public class BankServiceTest {
                 public void send(String id,String sourceBank,String sourceBranch,String sourceAccount,String sourceName,
                                  String bank,String branch,String account,String recipient,long amount) throws IOException {
                     sentIds.add(id);
+                    check(recipient.isEmpty(), "external transfer accepts omitted recipient name");
                     if (sentIds.size() == 1) throw new IOException("No receipt from receiving bank");
                     throw new BankServer.TransferRejected(404, "Recipient not found");
                 }
@@ -86,7 +87,7 @@ public class BankServiceTest {
             BankService unavailableBank = new BankService(store,clock,receivingBank);
             String stateBeforeExternal = Files.readString(directory.resolve("state.json"));
             var external = map("bankCode","0001","branchCode","001","accountNumber","1234567",
-                "recipientName","ヤマダ タロウ","amount",100L,"pin","1234","requestId",java.util.UUID.randomUUID().toString());
+                "amount",100L,"pin","1234","requestId",java.util.UUID.randomUUID().toString());
             fails(502,()->call(unavailableBank,"POST","transfer",external,aToken));
             check(balance(unavailableBank,aToken)==6000,"no debit without an external acknowledgement");
             fails(409,()->call(unavailableBank,"POST","withdraw",map("amount",100L,"pin","1234"),aToken));

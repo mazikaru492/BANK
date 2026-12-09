@@ -272,6 +272,8 @@ final class BankService {
         String requestId = null, fingerprint = null;
         Map<String,Object> requests = null;
         boolean transfer = "transfer".equals(action), withdrawal = "withdraw".equals(action);
+        String recipientName = transfer && input.containsKey("recipientName")
+            ? text(input.get("recipientName"),255,"振込先名義") : "";
         if (!transfer || input.containsKey("requestId")) {
             if (!(input.get("requestId") instanceof String id)
                     || !id.matches("[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")) {
@@ -281,7 +283,7 @@ final class BankService {
             fingerprint = digest(Json.stringify(transfer
                 ? List.of(action, amount, digits(input.get("bankCode"),4,"銀行コード"),
                     digits(input.get("branchCode"),3,"支店コード"), digits(input.get("accountNumber"),7,"口座番号"),
-                    normalizeName(text(input.get("recipientName"),255,"振込先名義")))
+                    normalizeName(recipientName))
                 : List.of(action, amount)));
             if (account.get("transactionRequests") != null) {
                 requests = object(account.get("transactionRequests"));
@@ -295,7 +297,7 @@ final class BankService {
         if (withdrawal && account.get("pendingTransfer") != null) throw error(409, PENDING_TRANSFER_MESSAGE);
         Map<String,Object> destination=null,target=null;
         if(transfer) {
-            String bank=digits(input.get("bankCode"),4,"銀行コード"),branch=digits(input.get("branchCode"),3,"支店コード"),no=digits(input.get("accountNumber"),7,"口座番号"),name=text(input.get("recipientName"),255,"振込先名義");
+            String bank=digits(input.get("bankCode"),4,"銀行コード"),branch=digits(input.get("branchCode"),3,"支店コード"),no=digits(input.get("accountNumber"),7,"口座番号"),name=recipientName;
             if (account.get("pendingTransfer") != null) {
                 var pending = object(account.get("pendingTransfer"));
                 var saved = object(pending.get("destination"));
@@ -315,7 +317,7 @@ final class BankService {
             if(target!=null) {
                 if(requestId==null) throw error(400, "取引番号が不正です。画面を再読み込みしてください。");
                 if(target.get("id").equals(account.get("id"))) throw error(400,"同じ口座への振込はできません。");
-                if(!normalizeName((String)target.get("name")).equals(normalizeName(name))&&!normalizeName((String)target.get("nameKana")).equals(normalizeName(name))) throw error(400,"振込先の口座名義が一致しません。");
+                if(!name.isEmpty()&&!normalizeName((String)target.get("name")).equals(normalizeName(name))&&!normalizeName((String)target.get("nameKana")).equals(normalizeName(name))) throw error(400,"振込先の口座名義が一致しません。");
             } else if(bank.equals(account.get("bankCode"))||externalTransfer==null||!externalTransfer.banks().containsKey(bank)) {
                 throw error(404,"振込先口座または対応する練習用銀行が見つかりません。");
             }
@@ -485,7 +487,7 @@ final class BankService {
                     digits(destination.get("bankCode"), 4, "銀行コード");
                     digits(destination.get("branchCode"), 3, "支店コード");
                     digits(destination.get("accountNumber"), 7, "口座番号");
-                    text(destination.get("recipientName"), 255, "振込先名義");
+                    if (!"".equals(destination.get("recipientName"))) text(destination.get("recipientName"), 255, "振込先名義");
                 }
             }
             for(var entry:sessions.entrySet()) { var session=object(entry.getValue()); if(!entry.getKey().matches("[a-f0-9]{64}")||!accounts.containsKey(session.get("accountId"))) throw new IllegalArgumentException("session"); number(session.get("expiresAt")); }
