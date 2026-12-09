@@ -6,6 +6,17 @@ $settings = @{}
 foreach ($line in Get-Content -LiteralPath $config) {
     if ($line -match '^([A-Z_]+)=(.*)$') { $settings[$Matches[1]] = $Matches[2] }
 }
+if ($settings['BANK_JAVA_SERVICE_TOKEN'] -notmatch '^[A-Za-z0-9_-]{43,128}$') {
+    throw 'BANK_JAVA_SERVICE_TOKEN is missing or invalid in .env.gateway.local. Configure the same Java service token on PC A and PC B. See BANK-起動セット/backend/README.md.'
+}
+if ($settings['BANK_JAVA_SERVICE_TOKEN'] -eq $settings['BANK_GATEWAY_TOKEN']) {
+    throw 'BANK_JAVA_SERVICE_TOKEN must differ from BANK_GATEWAY_TOKEN.'
+}
+$backend = [uri]$settings['BANK_BACKEND_URL']
+if (-not $backend.IsAbsoluteUri -or
+    ($backend.Scheme -ne 'https' -and -not ($backend.Scheme -eq 'http' -and $backend.IsLoopback))) {
+    throw 'BANK_BACKEND_URL must use HTTPS for PC A on another computer. Configure Java TLS and the trusted CA before starting the gateway. See BANK-起動セット/backend/README.md.'
+}
 $gatewayPort = if ($settings['BANK_GATEWAY_PORT']) { [int]$settings['BANK_GATEWAY_PORT'] } else { 18090 }
 $headers = @{ 'x-bank-gateway-token' = $settings['BANK_GATEWAY_TOKEN'] }
 $gatewayAddress = 'http://127.0.0.1:' + $gatewayPort
@@ -17,11 +28,16 @@ function Test-Gateway {
 }
 if (-not (Get-NetTCPConnection -LocalPort $gatewayPort -State Listen -ErrorAction SilentlyContinue)) {
     $nodeExecutable = (Get-Command node -CommandType Application).Source
-    Start-Process -FilePath $nodeExecutable -ArgumentList '--env-file=.env.gateway.local','scripts/gateway.mjs' -WorkingDirectory $workspace -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'gateway.stdout.log') -RedirectStandardError (Join-Path $logs 'gateway.stderr.log') | Out-Null
+    $gatewayProcess = Start-Process -FilePath $nodeExecutable -ArgumentList '--env-file=.env.gateway.local','scripts/gateway.mjs' -WorkingDirectory $workspace -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'gateway.stdout.log') -RedirectStandardError (Join-Path $logs 'gateway.stderr.log') -PassThru
 }
 if (-not (Test-Gateway)) {
     Start-Sleep -Milliseconds 500
-    if (-not (Test-Gateway)) { throw 'PC A or the gateway is unavailable. Start the Java server on PC A and verify its IP address.' }
+    if (-not (Test-Gateway)) {
+        if ($gatewayProcess -and $gatewayProcess.HasExited) {
+            throw 'The gateway process exited during startup. Check .artifacts/gateway.stderr.log and the Java service token, HTTPS URL and trusted CA settings.'
+        }
+        throw 'PC A or the gateway is unavailable. Start the Java server on PC A and verify its HTTPS address, certificate and service token.'
+    }
 }
 function Get-BankTunnel {
     try {
