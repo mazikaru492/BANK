@@ -221,8 +221,8 @@
         <form class="form" id="transfer-form" method="post" aria-labelledby="transfer-title">
           <div class="field">
             <label for="transfer-bank">振込先銀行コード</label>
-            <input id="transfer-bank" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="例：0401" aria-describedby="transfer-bank-help" required>
-            <p class="field-help" id="transfer-bank-help">半角数字4桁で入力してください。</p>
+            <input id="transfer-bank" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{3,4}" placeholder="例：401" aria-describedby="transfer-bank-help" required>
+            <p class="field-help" id="transfer-bank-help">半角数字3〜4桁で入力してください。401は0401として扱います。</p>
           </div>
           <div class="field">
             <label for="transfer-branch">振込先支店コード（半角数字3桁）</label>

@@ -1153,7 +1153,7 @@
       }, true);
       transferForm.addEventListener("submit", async (event) => {
         event.preventDefault();
-        const bankCode = document.querySelector("#transfer-bank").value.trim();
+        const bankCode = document.querySelector("#transfer-bank").value.trim().padStart(4, "0");
         const branchCode = document.querySelector("#transfer-branch").value.trim();
         const accountNumber = document.querySelector("#transfer-account").value.trim();
         const amount = Number(document.querySelector("#transfer-amount").value);
@@ -1189,13 +1189,7 @@
           document.querySelector("#login-account-fields").hidden = !databaseMode;
           if (!databaseMode) refreshDemoAccountChoices();
           document.querySelector('#register-intro').textContent = databaseMode ? '練習用の口座を作成します。口座番号は自動発行され、残高0円から始まります。' : '練習用の口座をこのブラウザに保存します。口座番号は自動発行され、残高0円から始まります。';
-          const bankInput = document.querySelector("#transfer-bank");
-          const bankDigits = databaseMode ? 4 : 3;
-          bankInput.maxLength = bankDigits;
-          bankInput.pattern = `[0-9]{${bankDigits}}`;
-          bankInput.placeholder = databaseMode ? "例：0000" : "例：001";
           const bankHelp = document.querySelector("#transfer-bank-help");
-          bankHelp.textContent = `半角数字${bankDigits}桁で入力してください。`;
           const externalBanks = Object.entries(data.externalBanks || {});
           if (externalBanks.length) {
             bankHelp.append(" 練習用の他行振込先 " + externalBanks.map(([code, name]) => `${code}（${name}）`).join("、"));
